@@ -1,0 +1,1048 @@
+// DJ engine: two YouTube "decks", an equal-power crossfader, AutoMix,
+// queue and resume. Lives outside React so playback logic never depends
+// on render timing; components subscribe via useSyncExternalStore.
+
+import { CATALOG, TRACK_BY_ID, type Lang, type Track } from "./catalog";
+import { dropPoint } from "./lyrics";
+import { barSeconds, beatStore, fx, secondsToNextBar, setBeat, unlockAudio } from "./sfx";
+import { YT_STATE, loadYouTubeApi, type YTPlayer } from "./youtube";
+
+export type Side = 0 | 1;
+
+export type DeckState = {
+  track: Track | null;
+  playing: boolean;
+  buffering: boolean;
+  time: number;
+  duration: number;
+  rate: number;
+  volume: number;
+  cues: (number | null)[];
+};
+
+export type EngineState = {
+  ready: boolean;
+  failed: boolean;
+  decks: [DeckState, DeckState];
+  xf: number; // 0 = full A, 1 = full B
+  master: number;
+  automix: boolean;
+  mixLen: number; // seconds
+  shuffle: boolean;
+  mixing: boolean;
+  queue: Track[];
+  needsGesture: boolean; // autoplay blocked — waiting for a tap
+  repeat: "off" | "one";
+  remix: RemixState;
+};
+
+export type RemixState = {
+  on: boolean;
+  /** Seconds of each song to play, starting at its chorus. */
+  segLen: number;
+  /** Air horns / risers / booms on transitions. */
+  fx: boolean;
+  /** Per deck: video time where its remix segment ends. */
+  ends: [number | null, number | null];
+  /** Bumps on every drop, for visuals. */
+  flash: number;
+  count: number;
+  source: string;
+};
+
+const emptyDeck = (): DeckState => ({
+  track: null,
+  playing: false,
+  buffering: false,
+  time: 0,
+  duration: 0,
+  rate: 1,
+  volume: 1,
+  cues: [null, null, null, null],
+});
+
+const SAVE_KEY = "nsangeet-dj-v2";
+
+type Saved = {
+  a?: { id: string; t: number };
+  b?: { id: string; t: number };
+  live?: Side;
+  xf?: number;
+  master?: number;
+  automix?: boolean;
+  mixLen?: number;
+  shuffle?: boolean;
+  queue?: string[];
+  lang?: Lang | "all";
+  savedAt?: number;
+};
+
+export class DJEngine {
+  private state: EngineState = {
+    ready: false,
+    failed: false,
+    decks: [emptyDeck(), emptyDeck()],
+    xf: 0,
+    master: 1,
+    automix: true,
+    mixLen: 8,
+    shuffle: false,
+    mixing: false,
+    queue: [],
+    needsGesture: false,
+    repeat: "off",
+    remix: { on: false, segLen: 45, fx: true, ends: [null, null], flash: 0, count: 0, source: "" },
+  };
+  private listeners = new Set<() => void>();
+  private players: (YTPlayer | null)[] = [null, null];
+  private preload = [false, false];
+  private intent = [false, false]; // should this deck be playing?
+  private videoIdx = [0, 0];
+  private spent = [false, false]; // faded out / finished — free to reuse
+  private history: Track[][] = [[], []];
+  private recent: string[] = [];
+  private errorStreak = 0;
+  private mix: { to: Side; start: number | null; dur: number; x0: number; x1: number; asked: number } | null = null;
+  private context: Track[] = CATALOG;
+  private ticker = 0;
+  private mixTicker = 0;
+  private saveTicker = 0;
+  private started = false;
+  private created = [false, false];
+  private pending: ({ track: Track; play: boolean; at: number } | null)[] = [null, null];
+  savedLang: Lang | "all" = "all";
+
+  // ---------- store plumbing ----------
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+  getSnapshot = () => this.state;
+  private set(patch: Partial<EngineState>) {
+    this.state = { ...this.state, ...patch };
+    this.listeners.forEach((l) => l());
+  }
+  private patchDeck(d: Side, patch: Partial<DeckState>) {
+    const decks = [...this.state.decks] as [DeckState, DeckState];
+    decks[d] = { ...decks[d], ...patch };
+    this.set({ decks });
+  }
+
+  /** Deck the audience mainly hears. */
+  live(): Side {
+    const { decks, xf } = this.state;
+    const pref: Side = xf < 0.5 ? 0 : 1;
+    const other: Side = pref === 0 ? 1 : 0;
+    if (!decks[pref].playing && decks[other].playing) return other;
+    return pref;
+  }
+
+  gains(): [number, number] {
+    const { xf, master, decks } = this.state;
+    return [
+      master * decks[0].volume * Math.cos((xf * Math.PI) / 2),
+      master * decks[1].volume * Math.sin((xf * Math.PI) / 2),
+    ];
+  }
+
+  private applyVolumes() {
+    const g = this.gains();
+    for (const d of [0, 1] as Side[]) {
+      try {
+        this.players[d]?.setVolume(Math.round(g[d] * 100));
+      } catch {}
+    }
+  }
+
+  // ---------- lifecycle ----------
+  start(hosts: [HTMLElement, HTMLElement]) {
+    if (this.started) return;
+    this.started = true;
+    this.restore();
+    this.connect(hosts, 0);
+    this.ticker = window.setInterval(() => this.tick(), 250);
+    this.mixTicker = window.setInterval(() => this.mixStep(), 40);
+    this.saveTicker = window.setInterval(() => this.save(), 4000);
+    document.addEventListener("visibilitychange", this.onHide);
+    window.addEventListener("pagehide", this.save);
+  }
+
+  /** Load the YouTube API, retrying with backoff on slow/flaky networks. */
+  private connect(hosts: [HTMLElement, HTMLElement], attempt: number) {
+    loadYouTubeApi().then(
+      () => {
+        if (this.state.failed) this.set({ failed: false });
+        // Players are created once; a creation error is not a network error.
+        hosts.forEach((h, i) => {
+          if (this.created[i]) return;
+          this.created[i] = true;
+          try {
+            this.createPlayer(i as Side, h);
+          } catch (e) {
+            console.error("WUBZ: could not create deck", i, e);
+          }
+        });
+      },
+      () => {
+        if (attempt >= 1) this.set({ failed: true });
+        window.setTimeout(() => this.connect(hosts, attempt + 1), Math.min(30000, 3000 * (attempt + 1)));
+      }
+    );
+  }
+
+  private onHide = () => {
+    if (document.visibilityState === "hidden") {
+      this.save();
+      return;
+    }
+    // Back in the foreground: restart anything the OS paused behind our back.
+    this.resumeTries = [0, 0];
+    for (const d of [0, 1] as Side[]) {
+      if (this.intent[d] && !this.preload[d] && !this.state.decks[d].playing) this.resume(d);
+    }
+  };
+
+  // ---------- background playback ----------
+  // Phones pause embedded video when the page is backgrounded. A looping
+  // silent <audio> keeps the page "playing media" (timers keep running and
+  // lock-screen controls stay attached), and any pause we didn't ask for is
+  // undone. Started from a user gesture, as browsers require.
+  private keepAlive: HTMLAudioElement | null = null;
+  private resumeTries = [0, 0];
+
+  private silentWav(seconds = 10, rate = 8000) {
+    const n = seconds * rate;
+    const buf = new ArrayBuffer(44 + n);
+    const v = new DataView(buf);
+    const str = (o: number, t: string) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+    str(0, "RIFF");
+    v.setUint32(4, 36 + n, true);
+    str(8, "WAVEfmt ");
+    v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); // PCM
+    v.setUint16(22, 1, true); // mono
+    v.setUint32(24, rate, true);
+    v.setUint32(28, rate, true);
+    v.setUint16(32, 1, true);
+    v.setUint16(34, 8, true); // 8-bit
+    str(36, "data");
+    v.setUint32(40, n, true);
+    new Uint8Array(buf, 44).fill(128); // 8-bit silence
+    return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+  }
+
+  private armKeepAlive() {
+    try {
+      if (!this.keepAlive) {
+        const a = new Audio(this.silentWav());
+        a.loop = true;
+        a.preload = "auto";
+        a.setAttribute("playsinline", "");
+        this.keepAlive = a;
+      }
+      if (this.keepAlive.paused) void this.keepAlive.play().catch(() => {});
+    } catch {}
+  }
+
+  private releaseKeepAlive() {
+    if (this.intent[0] || this.intent[1]) return;
+    try {
+      this.keepAlive?.pause();
+    } catch {}
+  }
+
+  private resume(d: Side) {
+    const p = this.players[d];
+    if (!p) return;
+    if (this.resumeTries[d] > 8) {
+      // The OS won't let us — show the truth; the lock-screen ▶ or
+      // reopening the app picks it back up.
+      this.patchDeck(d, { playing: false, buffering: false });
+      return;
+    }
+    this.resumeTries[d] += 1;
+    try {
+      p.playVideo();
+    } catch {}
+  }
+
+  private createPlayer(d: Side, host: HTMLElement) {
+    const first = this.pending[d];
+    new window.YT!.Player(host, {
+      width: 200,
+      height: 113,
+      // The IFrame API needs a video to build its iframe; an idle deck is
+      // cued (silent, not playing) with a placeholder until it's loaded.
+      videoId: first?.track.videoIds[0] ?? CATALOG[0].videoIds[0],
+      playerVars: {
+        autoplay: 0,
+        controls: 0,
+        disablekb: 1,
+        fs: 0,
+        rel: 0,
+        playsinline: 1,
+        iv_load_policy: 3,
+        modestbranding: 1,
+      },
+      events: {
+        onReady: (e) => {
+          this.players[d] = e.target;
+          const p = this.pending[d];
+          this.pending[d] = null;
+          if (p) this.startVideo(d, p.track.videoIds[0], p.play, p.at);
+          this.applyVolumes();
+          if (this.players[0] && this.players[1]) this.set({ ready: true });
+        },
+        onStateChange: (e) => this.onState(d, e.data),
+        onError: (e: { data?: number }) => this.onError(d, e?.data),
+      },
+    });
+  }
+
+  // ---------- deck operations ----------
+  private startVideo(d: Side, videoId: string, play: boolean, at = 0) {
+    const p = this.players[d];
+    this.intent[d] = play;
+    if (!p) return;
+    this.preload[d] = !play;
+    try {
+      if (!play) p.mute();
+      else p.unMute();
+      p.loadVideoById({ videoId, startSeconds: at });
+    } catch {}
+    this.applyVolumes();
+  }
+
+  load(d: Side, track: Track, opts: { play?: boolean; at?: number; keepHistory?: boolean } = {}) {
+    const play = !!opts.play;
+    const prev = this.state.decks[d].track;
+    if (prev && !opts.keepHistory && prev.id !== track.id) {
+      this.history[d].push(prev);
+      if (this.history[d].length > 50) this.history[d].shift();
+    }
+    this.spent[d] = false;
+    this.videoIdx[d] = 0;
+    this.recent = [track.id, ...this.recent.filter((id) => id !== track.id)].slice(0, 40);
+    this.patchDeck(d, {
+      track,
+      time: opts.at ?? 0,
+      duration: track.duration ?? 0,
+      cues: [null, null, null, null],
+      playing: false,
+      buffering: true,
+    });
+    if (!this.players[d]) {
+      this.pending[d] = { track, play, at: opts.at ?? 0 };
+      this.intent[d] = play;
+      return;
+    }
+    this.startVideo(d, track.videoIds[0], play, opts.at ?? 0);
+  }
+
+  play(d: Side) {
+    const p = this.players[d];
+    const deck = this.state.decks[d];
+    if (!deck.track) return;
+    this.intent[d] = true;
+    this.preload[d] = false;
+    this.spent[d] = false;
+    this.resumeTries[d] = 0;
+    this.armKeepAlive();
+    this.set({ needsGesture: false });
+    // Nobody else is playing and the crossfader hides this deck → bring
+    // it forward so pressing play is always audible.
+    const other: Side = d === 0 ? 1 : 0;
+    if (!this.state.decks[other].playing && !this.mix) {
+      const xf = d === 0 ? 0 : 1;
+      if (Math.abs(this.state.xf - xf) > 0.5) this.setXf(xf);
+    }
+    if (!p) {
+      if (this.pending[d]) this.pending[d]!.play = true;
+      return;
+    }
+    try {
+      p.unMute();
+      p.playVideo();
+    } catch {}
+    this.applyVolumes();
+  }
+
+  pause(d: Side) {
+    this.intent[d] = false;
+    try {
+      this.players[d]?.pauseVideo();
+    } catch {}
+    this.patchDeck(d, { playing: false });
+    this.releaseKeepAlive();
+  }
+
+  toggle(d: Side) {
+    if (this.state.decks[d].playing) this.pause(d);
+    else this.play(d);
+  }
+
+  seek(d: Side, t: number) {
+    try {
+      this.players[d]?.seekTo(t, true);
+    } catch {}
+    this.patchDeck(d, { time: t });
+  }
+
+  cue(d: Side, i: number, clear: boolean) {
+    const deck = this.state.decks[d];
+    if (!deck.track) return;
+    const cues = [...deck.cues];
+    if (clear) cues[i] = null;
+    else if (cues[i] == null) cues[i] = Math.round(deck.time * 100) / 100;
+    else {
+      this.seek(d, cues[i]!);
+      if (!deck.playing) this.play(d);
+      return;
+    }
+    this.patchDeck(d, { cues });
+  }
+
+  rate(d: Side, dir: -1 | 0 | 1) {
+    const p = this.players[d];
+    let rates = [0.75, 0.9, 1, 1.1, 1.25];
+    try {
+      const avail = p?.getAvailablePlaybackRates();
+      if (avail && avail.length > 1) rates = avail.filter((r) => r >= 0.5 && r <= 1.5);
+    } catch {}
+    const cur = this.state.decks[d].rate;
+    let next = 1;
+    if (dir !== 0) {
+      const sorted = [...rates].sort((a, b) => a - b);
+      next =
+        dir > 0
+          ? (sorted.find((r) => r > cur + 0.001) ?? cur)
+          : ([...sorted].reverse().find((r) => r < cur - 0.001) ?? cur);
+    }
+    try {
+      p?.setPlaybackRate(next);
+    } catch {}
+    this.patchDeck(d, { rate: next });
+  }
+
+  volume(d: Side, v: number) {
+    this.patchDeck(d, { volume: v });
+    this.applyVolumes();
+  }
+
+  setXf(x: number) {
+    this.set({ xf: Math.min(1, Math.max(0, x)) });
+    this.applyVolumes();
+  }
+
+  /** Manual crossfader move cancels an automatic mix. */
+  userXf(x: number) {
+    if (this.mix) this.finishMix(false);
+    this.setXf(x);
+  }
+
+  setMaster(v: number) {
+    this.set({ master: v });
+    this.applyVolumes();
+  }
+
+  setAutomix(on: boolean) {
+    this.set({ automix: on });
+  }
+  setMixLen(s: number) {
+    this.set({ mixLen: s });
+  }
+  setShuffle(on: boolean) {
+    this.set({ shuffle: on });
+  }
+  setSavedLang(l: Lang | "all") {
+    this.savedLang = l;
+  }
+  setContext(list: Track[]) {
+    this.context = list.length ? list : CATALOG;
+  }
+
+  setRepeat(r: "off" | "one") {
+    this.set({ repeat: r });
+  }
+
+  /** Play a track from a list: the list becomes what AutoMix continues through. */
+  playFrom(list: Track[], t: Track) {
+    this.setContext(list);
+    this.playNow(t);
+  }
+
+  // ---------- Auto Remix ----------
+  // Plays the hook of every song back to back: each track starts at its
+  // chorus (found from the synced lyrics), plays segLen seconds, and a riser
+  // + crossfade + boom drops the next one in — a non-stop DJ megamix.
+  private remixList: Track[] = [];
+  private remixIdx = 0;
+  private remixPreparing = false;
+  /** Pending beat-locked drop (timers), so only one is ever scheduled. */
+  private dropTimers: number[] = [];
+  private dropPending = false;
+  /** True when Auto Remix switched the beat layer on (and so turns it off). */
+  private remixOwnsBeat = false;
+
+  private patchRemix(p: Partial<RemixState>) {
+    this.set({ remix: { ...this.state.remix, ...p } });
+  }
+
+  setRemixOptions(p: Partial<Pick<RemixState, "segLen" | "fx">>) {
+    this.patchRemix(p);
+  }
+
+  async startRemix(list: Track[], source: string) {
+    if (!list.length) return;
+    unlockAudio(); // called from the button tap
+    const shuffled = [...list];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    this.remixList = shuffled;
+    this.remixIdx = 0;
+    this.cancelDrop();
+    // The beat layer is the backbone of the mix: it keeps one steady groove
+    // running under every song, and each new song drops on its downbeat.
+    if (!beatStore.get().on) {
+      setBeat({ on: true });
+      this.remixOwnsBeat = true;
+    }
+    if (this.mix) this.finishMix(true);
+    this.patchRemix({ on: true, count: 1, source, ends: [null, null], flash: Date.now() });
+    const live = this.live();
+    const other: Side = live === 0 ? 1 : 0;
+    const t = shuffled[0];
+    const at = await dropPoint(t, t.duration ?? 0);
+    if (!this.state.remix.on) return;
+    if (this.state.decks[other].playing) this.pause(other);
+    this.load(live, t, { play: true, at });
+    this.setXf(live === 0 ? 0 : 1);
+    this.setRemixEnd(live, at + this.state.remix.segLen);
+    if (this.state.remix.fx) fx("horn");
+    void this.prepareRemix();
+  }
+
+  stopRemix() {
+    if (!this.state.remix.on) return;
+    this.cancelDrop();
+    if (this.remixOwnsBeat) {
+      setBeat({ on: false });
+      this.remixOwnsBeat = false;
+    }
+    this.patchRemix({ on: false, ends: [null, null] });
+  }
+
+  private cancelDrop() {
+    this.dropTimers.forEach((t) => window.clearTimeout(t));
+    this.dropTimers = [];
+    this.dropPending = false;
+  }
+
+  private setRemixEnd(d: Side, v: number | null) {
+    const ends = [...this.state.remix.ends] as [number | null, number | null];
+    ends[d] = v;
+    this.patchRemix({ ends });
+  }
+
+  /** Cue the next song's chorus on the idle deck, silently. */
+  private async prepareRemix() {
+    if (this.remixPreparing || !this.remixList.length) return;
+    this.remixPreparing = true;
+    try {
+      const other: Side = this.live() === 0 ? 1 : 0;
+      this.remixIdx = (this.remixIdx + 1) % this.remixList.length;
+      const t = this.remixList[this.remixIdx];
+      const at = await dropPoint(t, t.duration ?? 0);
+      if (!this.state.remix.on) return;
+      this.load(other, t, { play: false, at });
+      this.setRemixEnd(other, at + this.state.remix.segLen);
+    } finally {
+      this.remixPreparing = false;
+    }
+  }
+
+  /**
+   * Bring `to` in so it lands exactly on a downbeat of the beat layer.
+   * The beat never stops: the old song fades out over the bar before the
+   * drop, the new one is fully in on the "one", and the riser and boom are
+   * timed to that same bar. `minLead` is the least time (s) before the drop.
+   */
+  private remixDrop(to: Side, minLead = 0.6) {
+    if (this.dropPending) return;
+    const bar = barSeconds();
+    const toBar = secondsToNextBar();
+    const remixFx = this.state.remix.fx;
+    if (toBar == null) {
+      // Beat layer was switched off: plain crossfade.
+      this.mixTo(to, 2.5);
+      this.patchRemix({ count: this.state.remix.count + 1, flash: Date.now() });
+      if (remixFx) fx("boom");
+      return;
+    }
+    // Fade over one bar (at most 2.5 s), ending on a downbeat at least
+    // minLead + fade seconds away.
+    const fade = Math.min(bar, 2.5);
+    let dropIn = toBar;
+    while (dropIn < minLead + fade) dropIn += bar;
+    this.dropPending = true;
+    if (remixFx && dropIn > 1.5) fx("riser", { duration: dropIn - 0.05 });
+    const n = this.state.remix.count + 1;
+    if (remixFx) {
+      fx("boom", { delay: dropIn });
+      if (n % 3 === 0) fx("horn", { delay: dropIn });
+      else if (n % 4 === 1) fx("scratch", { delay: dropIn - bar / 4 });
+    }
+    this.dropTimers.push(
+      window.setTimeout(() => {
+        if (!this.state.remix.on) return;
+        this.mixTo(to, fade);
+      }, (dropIn - fade) * 1000),
+      window.setTimeout(() => {
+        this.dropPending = false;
+        this.dropTimers = [];
+        if (!this.state.remix.on) return;
+        this.patchRemix({ count: n, flash: Date.now() });
+      }, dropIn * 1000)
+    );
+  }
+
+  private remixTick(live: Side, L: DeckState) {
+    const end = this.state.remix.ends[live];
+    if (end == null) return;
+    const other: Side = live === 0 ? 1 : 0;
+    const O = this.state.decks[other];
+    const ready = !!O.track && !this.spent[other];
+    const left = (end - L.time) / (L.rate || 1);
+    if (!ready) {
+      if (left < 20) void this.prepareRemix();
+      return;
+    }
+    // Schedule the drop ahead of time so the riser can build into it.
+    if (left <= 6.5) this.remixDrop(other, 3.5);
+  }
+
+  /** Player "next": a quick blend into the next track. */
+  next() {
+    this.lastDir = 1;
+    if (this.state.remix.on) {
+      const other: Side = this.live() === 0 ? 1 : 0;
+      if (this.state.decks[other].track && !this.spent[other]) {
+        this.remixDrop(other);
+        return;
+      }
+      return; // next remix song still cueing — it drops in a moment
+    }
+    // Like tapping a song: switch instantly on the playing deck (a blend to
+    // the idle deck lagged, and on phones could fail to start at all).
+    const live = this.live();
+    const other: Side = live === 0 ? 1 : 0;
+    const o = this.state.decks[other];
+    const up = this.state.queue[0];
+    const t = o.track && !this.spent[other] && (!up || o.track.id === up.id) ? o.track : this.pickNext(this.state.decks[live].track);
+    if (up && t.id === up.id) this.dequeue(up.id);
+    this.playNow(t);
+  }
+
+  /** Direction of the last song change (+1 next, -1 previous), for UI animation. */
+  lastDir: 1 | -1 = 1;
+
+  prev() {
+    this.lastDir = -1;
+    this.skip(this.live(), -1);
+  }
+
+  /** Preview of what plays next (doesn't consume the queue). */
+  upcoming(n = 12): Track[] {
+    const { decks, queue, shuffle } = this.state;
+    const live = this.live();
+    const other: Side = live === 0 ? 1 : 0;
+    const out: Track[] = [];
+    const seen = new Set<string>();
+    const add = (t: Track | null | undefined) => {
+      if (t && !seen.has(t.id) && t.id !== decks[live].track?.id) {
+        seen.add(t.id);
+        out.push(t);
+      }
+    };
+    const o = decks[other];
+    if (o.track && !this.spent[other] && !o.playing) add(o.track);
+    queue.forEach(add);
+    if (!shuffle) {
+      const list = this.context;
+      const cur = decks[live].track;
+      const idx = cur ? list.findIndex((t) => t.id === cur.id) : -1;
+      for (let k = 1; k < list.length && out.length < n; k++) add(list[(idx + k) % list.length]);
+    }
+    return out.slice(0, n);
+  }
+
+  // ---------- queue ----------
+  enqueueNext(t: Track) {
+    this.set({ queue: [t, ...this.state.queue.filter((q) => q.id !== t.id)] });
+  }
+
+  enqueue(t: Track) {
+    if (this.state.queue.some((q) => q.id === t.id)) return;
+    this.set({ queue: [...this.state.queue, t] });
+  }
+  dequeue(id: string) {
+    this.set({ queue: this.state.queue.filter((q) => q.id !== id) });
+  }
+  moveQueue(id: string, dir: -1 | 1) {
+    const q = [...this.state.queue];
+    const i = q.findIndex((t) => t.id === id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= q.length) return;
+    [q[i], q[j]] = [q[j], q[i]];
+    this.set({ queue: q });
+  }
+  clearQueue() {
+    this.set({ queue: [] });
+  }
+
+  private pickNext(from: Track | null): Track {
+    const onDecks = new Set(this.state.decks.map((d) => d.track?.id));
+    if (this.state.queue.length) {
+      const [head, ...rest] = this.state.queue;
+      this.set({ queue: rest });
+      return head;
+    }
+    const list = this.context.length ? this.context : CATALOG;
+    if (this.state.shuffle) {
+      const fresh = list.filter((t) => !onDecks.has(t.id) && !this.recent.includes(t.id));
+      const pool = fresh.length ? fresh : list.filter((t) => !onDecks.has(t.id));
+      const pick = pool.length ? pool : list;
+      return pick[Math.floor(Math.random() * pick.length)];
+    }
+    const idx = from ? list.findIndex((t) => t.id === from.id) : -1;
+    for (let k = 1; k <= list.length; k++) {
+      const t = list[(idx + k + list.length) % list.length];
+      if (!onDecks.has(t.id)) return t;
+    }
+    return list[0];
+  }
+
+  /** Previous/next on a deck. */
+  skip(d: Side, dir: -1 | 1) {
+    const deck = this.state.decks[d];
+    const wasPlaying = deck.playing || this.intent[d];
+    if (dir === -1) {
+      if (deck.time > 5) return this.seek(d, 0);
+      const prev = this.history[d].pop();
+      if (prev) this.load(d, prev, { play: wasPlaying, keepHistory: true });
+      return;
+    }
+    this.load(d, this.pickNext(deck.track), { play: wasPlaying });
+  }
+
+  /** Library "play": mix the track in on the idle deck (or start it). */
+  playNow(t: Track) {
+    this.lastDir = 1;
+    this.stopRemix();
+    // A tapped song switches *instantly* on the deck that is already
+    // playing. Crossfading to the idle deck made the old song keep showing
+    // (and playing) for several seconds while the other player buffered —
+    // and on phones that second player may not be allowed to start at all,
+    // so the radio filled the gap with a different song.
+    if (this.mix) this.finishMix(false);
+    const live = this.live();
+    const other: Side = live === 0 ? 1 : 0;
+    if (this.state.decks[other].playing || this.intent[other]) {
+      this.intent[other] = false;
+      try {
+        this.players[other]?.pauseVideo();
+      } catch {}
+      this.patchDeck(other, { playing: false });
+    }
+    // Whatever the idle deck had preloaded was picked for the old song.
+    this.spent[other] = true;
+    this.load(live, t, { play: true });
+    this.setXf(live === 0 ? 0 : 1);
+    this.armKeepAlive();
+    this.set({ needsGesture: false });
+  }
+
+  // ---------- mixing ----------
+  mixNow() {
+    const other: Side = this.live() === 0 ? 1 : 0;
+    this.mixTo(other, this.state.mixLen);
+  }
+
+  mixTo(to: Side, seconds: number) {
+    if (this.mix) this.finishMix(true);
+    const from: Side = to === 0 ? 1 : 0;
+    const deck = this.state.decks[to];
+    if (!deck.track || this.spent[to]) {
+      this.load(to, this.pickNext(this.state.decks[from].track), { play: true });
+    } else if (!deck.playing) {
+      this.intent[to] = true;
+      this.preload[to] = false;
+      try {
+        this.players[to]?.unMute();
+        this.players[to]?.playVideo();
+      } catch {}
+    }
+    const x1 = to === 0 ? 0 : 1;
+    if (seconds <= 0.05) {
+      this.setXf(x1);
+      this.endMix(to);
+      return;
+    }
+    this.mix = { to, start: null, dur: seconds * 1000, x0: this.state.xf, x1, asked: performance.now() };
+    this.set({ mixing: true });
+  }
+
+  private mixStep() {
+    const m = this.mix;
+    if (!m) return;
+    const now = performance.now();
+    if (m.start == null) {
+      // Wait for the incoming deck to actually make sound (max 6s).
+      if (this.state.decks[m.to].playing || now - m.asked > 6000) m.start = now;
+      else return;
+    }
+    const k = Math.min(1, (now - m.start) / m.dur);
+    const ease = k * k * (3 - 2 * k);
+    this.setXf(m.x0 + (m.x1 - m.x0) * ease);
+    if (k >= 1) this.finishMix(true);
+  }
+
+  private finishMix(complete: boolean) {
+    const m = this.mix;
+    this.mix = null;
+    this.set({ mixing: false });
+    if (!m) return;
+    if (complete) {
+      this.setXf(m.x1);
+      this.endMix(m.to);
+    }
+  }
+
+  private endMix(to: Side) {
+    const from: Side = to === 0 ? 1 : 0;
+    if (this.state.decks[from].playing || this.intent[from]) this.pause(from);
+    this.spent[from] = true;
+    if (this.state.remix.on) {
+      this.setRemixEnd(from, null);
+      window.setTimeout(() => void this.prepareRemix(), 400);
+    }
+  }
+
+  // ---------- events ----------
+  private onState(d: Side, s: number) {
+    const p = this.players[d];
+    if (s === YT_STATE.PLAYING) {
+      if (this.preload[d]) {
+        // Preload finished buffering — hold it, silent and ready.
+        this.preload[d] = false;
+        try {
+          p?.pauseVideo();
+          p?.unMute();
+        } catch {}
+        this.patchDeck(d, { buffering: false, playing: false, duration: this.dur(d) });
+        return;
+      }
+      this.errorStreak = 0;
+      this.resumeTries[d] = 0;
+      const rate = this.state.decks[d].rate;
+      if (rate !== 1) {
+        try {
+          p?.setPlaybackRate(rate);
+        } catch {}
+      }
+      this.patchDeck(d, { playing: true, buffering: false, duration: this.dur(d) });
+      this.set({ needsGesture: false });
+    } else if (s === YT_STATE.PAUSED) {
+      if (this.preload[d]) return;
+      if (this.intent[d]) {
+        // We didn't ask for this pause — the browser did (backgrounded tab,
+        // screen lock, audio focus). Try to keep the music going.
+        window.setTimeout(() => {
+          if (this.intent[d] && !this.state.decks[d].playing) this.resume(d);
+        }, 400);
+        return;
+      }
+      this.patchDeck(d, { playing: false, buffering: false });
+    } else if (s === YT_STATE.BUFFERING) {
+      this.patchDeck(d, { buffering: true });
+    } else if (s === YT_STATE.CUED || s === YT_STATE.UNSTARTED) {
+      this.patchDeck(d, { buffering: false });
+    } else if (s === YT_STATE.ENDED) {
+      if (this.state.repeat === "one" && !this.mix) {
+        this.seek(d, 0);
+        this.play(d);
+        return;
+      }
+      this.patchDeck(d, { playing: false, buffering: false });
+      this.intent[d] = false;
+      this.spent[d] = true;
+      if (this.mix) return;
+      // The audible deck ended without a mix (short track, seek to the
+      // end, AutoMix off): keep the radio going.
+      if (this.live() === d || !this.state.decks[d === 0 ? 1 : 0].playing) {
+        const other: Side = d === 0 ? 1 : 0;
+        const o = this.state.decks[other];
+        if (o.track && !this.spent[other] && !o.playing && !o.buffering) this.mixTo(other, 0.8);
+        else this.load(d, this.pickNext(this.state.decks[d].track), { play: true });
+      }
+    }
+  }
+
+  private onError(d: Side, code?: number) {
+    const deck = this.state.decks[d];
+    if (!deck.track) return;
+    console.debug(`[wubz] deck ${d} video ${deck.track.videoIds[this.videoIdx[d]]} error ${code} (${deck.track.title})`);
+    this.videoIdx[d] += 1;
+    if (this.videoIdx[d] < deck.track.videoIds.length) {
+      this.startVideo(d, deck.track.videoIds[this.videoIdx[d]], this.intent[d]);
+      return;
+    }
+    // Every upload for this song refused to play here — skip it.
+    this.errorStreak += 1;
+    if (this.errorStreak > 6) {
+      this.patchDeck(d, { buffering: false, playing: false });
+      return;
+    }
+    const wanted = this.intent[d];
+    this.load(d, this.pickNext(deck.track), { play: wanted });
+  }
+
+  private dur(d: Side) {
+    try {
+      const v = this.players[d]?.getDuration() ?? 0;
+      return v > 0 ? Math.round(v) : this.state.decks[d].duration;
+    } catch {
+      return this.state.decks[d].duration;
+    }
+  }
+
+  private lastPosition = 0;
+
+  private updatePositionState() {
+    const now = Date.now();
+    if (now - this.lastPosition < 1000 || !("mediaSession" in navigator)) return;
+    this.lastPosition = now;
+    const L = this.state.decks[this.live()];
+    if (!L.track || L.duration <= 0) return;
+    try {
+      navigator.mediaSession.setPositionState({
+        duration: L.duration,
+        position: Math.min(L.duration, Math.max(0, L.time)),
+        playbackRate: L.rate || 1,
+      });
+    } catch {}
+  }
+
+  private tick() {
+    this.updatePositionState();
+    let decks = this.state.decks;
+    let changed = false;
+    for (const d of [0, 1] as Side[]) {
+      const p = this.players[d];
+      if (!p || this.preload[d]) continue;
+      const deck = decks[d];
+      if (!deck.playing && !deck.buffering) continue;
+      try {
+        const time = p.getCurrentTime();
+        const duration = this.dur(d);
+        if (Math.abs(time - deck.time) > 0.05 || duration !== deck.duration) {
+          if (!changed) decks = [...decks] as [DeckState, DeckState];
+          decks[d] = { ...deck, time, duration };
+          changed = true;
+        }
+      } catch {}
+    }
+    if (changed) this.set({ decks });
+
+    const live = this.live();
+    const L = this.state.decks[live];
+
+    if (this.mix || !L.playing || L.duration <= 0) return;
+    if (this.state.remix.on) {
+      this.remixTick(live, L);
+      return;
+    }
+    const remaining = (L.duration - L.time) / (L.rate || 1);
+    if (this.state.repeat === "one") {
+      if (remaining < 0.8) this.seek(live, 0);
+      return;
+    }
+    if (!this.state.automix) return;
+    const other: Side = live === 0 ? 1 : 0;
+    const O = this.state.decks[other];
+    // Warm the next track on the idle deck well before the mix point.
+    if (remaining < 45 && (!O.track || this.spent[other]) && !O.playing) {
+      this.load(other, this.pickNext(L.track), { play: false });
+      return;
+    }
+    if (remaining <= this.state.mixLen + 0.3 && O.track && !this.spent[other]) {
+      this.mixTo(other, Math.max(1, Math.min(this.state.mixLen, remaining - 0.3)));
+    }
+  }
+
+  // ---------- persistence ----------
+  save = () => {
+    try {
+      const { decks, xf, master, automix, mixLen, shuffle, queue } = this.state;
+      const deck = (d: DeckState) => (d.track ? { id: d.track.id, t: Math.round(d.time) } : undefined);
+      const data: Saved = {
+        a: deck(decks[0]),
+        b: deck(decks[1]),
+        live: this.live(),
+        xf,
+        master,
+        automix,
+        mixLen,
+        shuffle,
+        queue: queue.map((q) => q.id),
+        lang: this.savedLang,
+        savedAt: Date.now(),
+      };
+      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    } catch {}
+  };
+
+  private restore() {
+    let s: Saved = {};
+    try {
+      s = JSON.parse(localStorage.getItem(SAVE_KEY) ?? "{}") as Saved;
+    } catch {}
+    const fresh = s.savedAt && Date.now() - s.savedAt < 14 * 864e5;
+    if (fresh) {
+      this.set({
+        xf: typeof s.xf === "number" ? s.xf : 0,
+        master: typeof s.master === "number" ? s.master : 1,
+        automix: s.automix ?? true,
+        mixLen: typeof s.mixLen === "number" ? s.mixLen : 8,
+        shuffle: !!s.shuffle,
+        queue: (s.queue ?? []).map((id) => TRACK_BY_ID.get(id)).filter((t): t is Track => !!t),
+      });
+      if (s.lang) this.savedLang = s.lang;
+    }
+    const a = fresh && s.a ? TRACK_BY_ID.get(s.a.id) : undefined;
+    const b = fresh && s.b ? TRACK_BY_ID.get(s.b.id) : undefined;
+    const live: Side = fresh && s.live === 1 && b ? 1 : 0;
+    if (a || b) {
+      // Restore the songs paused: opening the page never starts sound on its own.
+      if (a) this.load(0, a, { at: s.a!.t });
+      if (b) this.load(1, b, { at: s.b!.t });
+      if (live === 1 && !a) this.setXf(1);
+    } else {
+      // First visit: open with a Nepali hit, like the original radio.
+      const nepali = CATALOG.filter((t) => t.lang === "ne");
+      const first = nepali[Math.floor(Math.random() * Math.min(45, nepali.length))] ?? CATALOG[0];
+      this.load(0, first);
+      this.setXf(0);
+    }
+    // Nothing autoplays: show the "tap to play" card until the user starts a song.
+    this.set({ needsGesture: true });
+  }
+}
+
+let engine: DJEngine | null = null;
+export function getEngine() {
+  if (!engine) engine = new DJEngine();
+  return engine;
+}

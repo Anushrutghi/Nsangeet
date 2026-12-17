@@ -328,7 +328,7 @@ async function searchLrcLib(query: string): Promise<LrcLibItem[]> {
       `https://lrclib.net/api/search?q=${encodeURIComponent(query)}`,
       {
         headers: {
-          "User-Agent": "NsangeetRadio/1.0 (contact: nsangeet.app)",
+          "User-Agent": "WUBZ/1.0 (+https://nsangeet.vercel.app)",
         },
         cache: "no-store",
       }
@@ -367,8 +367,12 @@ export async function GET(request: NextRequest) {
 
   // Fast path 1: already resolved this track recently.
   const fromCache = cached(key);
+  // Browsers/CDN may keep lyrics for a day — they never change.
+  const cacheHeaders = {
+    "Cache-Control": "public, max-age=86400, s-maxage=604800",
+  };
   if (fromCache) {
-    return NextResponse.json(fromCache);
+    return NextResponse.json(fromCache, { headers: cacheHeaders });
   }
 
   // Fast path 2: known LRCLIB ID — one deterministic request. If the
@@ -376,12 +380,16 @@ export async function GET(request: NextRequest) {
   // run the search below in case a synced version exists under another
   // record (e.g. Timiley, Hataarindai, Timi Bhayea Kafi).
   let knownFallback: Record<string, unknown> | null = null;
-  const knownId = LRCLIB_IDS[key];
+  // The catalog ships a pre-resolved LRCLIB id for most tracks; it wins
+  // over the legacy table and makes every lookup a single request.
+  const idParam = Number(searchParams.get("id") ?? "");
+  const knownId =
+    Number.isInteger(idParam) && idParam > 0 ? idParam : LRCLIB_IDS[key];
   if (knownId) {
     try {
       const res = await fetch(`https://lrclib.net/api/get/${knownId}`, {
         headers: {
-          "User-Agent": "NsangeetRadio/1.0 (contact: nsangeet.app)",
+          "User-Agent": "WUBZ/1.0 (+https://nsangeet.vercel.app)",
         },
         cache: "no-store",
       });
@@ -397,7 +405,7 @@ export async function GET(request: NextRequest) {
           };
           if (item.syncedLyrics) {
             remember(key, data);
-            return NextResponse.json(data);
+            return NextResponse.json(data, { headers: cacheHeaders });
           }
           knownFallback = data;
         }
@@ -433,7 +441,7 @@ export async function GET(request: NextRequest) {
     } catch {
       continue;
     }
-    await sleep(450);
+    await sleep(150);
     for (const item of results) {
       if (!item.plainLyrics && !item.syncedLyrics) continue;
       const score = matchScore(item, artistNorm, trackNorm, targetDuration);
@@ -458,7 +466,7 @@ export async function GET(request: NextRequest) {
     // fallback text.
     if (knownFallback) {
       remember(key, knownFallback);
-      return NextResponse.json(knownFallback);
+      return NextResponse.json(knownFallback, { headers: cacheHeaders });
     }
     // Curated fallback for songs LRCLIB doesn't have at all. The app's
     // artist strings vary ("Sabin Rai & The Elektrix" vs "Sabin Rai"),
@@ -480,7 +488,7 @@ export async function GET(request: NextRequest) {
         recordDuration: null,
       };
       remember(key, data);
-      return NextResponse.json(data);
+      return NextResponse.json(data, { headers: cacheHeaders });
     }
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
@@ -493,5 +501,5 @@ export async function GET(request: NextRequest) {
     recordDuration: best.item.duration ?? null,
   };
   remember(key, data);
-  return NextResponse.json(data);
+  return NextResponse.json(data, { headers: cacheHeaders });
 }
