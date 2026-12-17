@@ -22,12 +22,12 @@ const yatraOne = Yatra_One({
 export const metadata: Metadata = {
   metadataBase: new URL("https://nsangeet.app"),
   title: {
-    default: "Nsangeet — नेपाली संगीतको रेडियो",
-    template: "%s — Nsangeet",
+    default: "WUBZ — Nepali, Hindi & English music",
+    template: "%s — WUBZ",
   },
   description:
-    "Nepali music radio streaming 45 hit songs from 9 artists with karaoke-synced lyrics. Listen to Sabin Rai, John Rai, Bartika Eam Rai, Ankita Pun, Sajjan Raj Vaidya, Sushant KC, Samir Shrestha, The Elements and The Tribal Rain. Created by Anushrut Ghimire.",
-  applicationName: "Nsangeet",
+    "WUBZ: a music player and two-deck DJ with 300+ top Nepali, Hindi and English hits, AutoMix crossfades, hot cues and karaoke-synced lyrics. Created by Anushrut Ghimire.",
+  applicationName: "WUBZ",
   authors: [{ name: "Anushrut Ghimire", url: "https://www.anushrut.com.np/" }],
   creator: "Anushrut Ghimire",
   publisher: "Anushrut Ghimire",
@@ -35,6 +35,7 @@ export const metadata: Metadata = {
   keywords: [
     "Nepali music",
     "Nepali radio",
+    "WUBZ",
     "Nsangeet",
     "नेपाली संगीत",
     "रेडियो",
@@ -49,20 +50,20 @@ export const metadata: Metadata = {
     "Anushrut Ghimire",
   ],
   openGraph: {
-    title: "Nsangeet — नेपाली संगीतको रेडियो",
+    title: "WUBZ — Nepali, Hindi & English music",
     description:
-      "Nepali music radio — 9 artists, 45 hit songs with karaoke-synced lyrics. Created by Anushrut Ghimire.",
+      "Web DJ player — 300+ Nepali, Hindi & English hits with AutoMix and synced lyrics. Created by Anushrut Ghimire.",
     type: "website",
-    siteName: "Nsangeet — नेपाली संगीतको रेडियो",
+    siteName: "WUBZ",
     url: "https://nsangeet.app",
-    images: ["/images/nsangeet-logo.png"],
+    images: ["/icons/icon-512.png"],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Nsangeet — नेपाली संगीतको रेडियो",
+    title: "WUBZ — Nepali, Hindi & English music",
     description:
-      "Nepali music radio — 9 artists, 45 hit songs with karaoke-synced lyrics. Created by Anushrut Ghimire.",
-    images: ["/images/nsangeet-logo.png"],
+      "Web DJ player — 300+ Nepali, Hindi & English hits with AutoMix and synced lyrics. Created by Anushrut Ghimire.",
+    images: ["/icons/icon-512.png"],
   },
   robots: {
     index: true,
@@ -76,10 +77,10 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Nsangeet",
+    title: "WUBZ",
   },
   other: {
-    "theme-color": "#241209",
+    "theme-color": "#0c0b10",
     author: "Anushrut Ghimire",
   },
 };
@@ -101,10 +102,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             __html: JSON.stringify({
               "@context": "https://schema.org",
               "@type": "WebSite",
-              name: "Nsangeet — नेपाली संगीतको रेडियो",
+              name: "WUBZ",
               url: "https://nsangeet.app",
               description:
-                "Nepali music radio streaming 45 hit songs from 9 artists with karaoke-synced lyrics. Created by Anushrut Ghimire.",
+                "Two-deck web DJ player with 300+ top Nepali, Hindi and English hits, AutoMix and karaoke-synced lyrics. Created by Anushrut Ghimire.",
               inLanguage: "ne",
               author: {
                 "@type": "Person",

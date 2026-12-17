@@ -1,10 +1,10 @@
-# 🎵 Nsangeet
+<img src="public/brand/wubz-mark.svg" width="96" alt="WUBZ logo" />
 
-### नेपाली संगीतको रेडियो
+# WUBZ
 
-**Nsangeet** is a cozy online radio experience built around Nepali music. Pick an artist, press play, and let the music flow like your own personal Nepali FM station.
+### नेपाली · हिन्दी · English — a web DJ player
 
-It combines continuous music playback with **real-time synchronized lyrics**, a simple artist-based experience, and a **Progressive Web App (PWA)** that can be installed on mobile and desktop.
+**WUBZ** (formerly Nsangeet) is a two-deck DJ player for the web, with 300+ top hits in Nepali, Hindi and English. Every track is tagged with its artist and language and comes with lyrics. Most tracks have karaoke-synced lyrics.
 
 🎧 **Live:** https://nsangeet.vercel.app/
 
@@ -12,62 +12,34 @@ It combines continuous music playback with **real-time synchronized lyrics**, a 
 
 ## ✨ Features
 
-* 🎶 **Always-on Radio**
-  Select an artist and let the songs play continuously.
-
-* 🎤 **Synchronized Lyrics**
-  Lyrics follow the song in real time, with the currently playing line highlighted.
-
-* 👨‍🎤 **Artist Selection**
-  Quickly switch between different Nepali artists.
-
-* ⏯️ **Full Playback Controls**
-  Play, pause, skip tracks, and seek through songs.
-
-* 📱 **Progressive Web App**
-  Install Nsangeet directly on your phone or desktop and use its offline-capable app experience.
-
-* 📱💻 **Responsive Design**
-  Designed to work smoothly across mobile, tablet, and desktop screens.
-
-* 🔄 **Continuous Playback**
-  Once you start listening, Nsangeet keeps the radio experience going from one song to the next.
+* 🎨 **Material You–style app.** Home, Search, Library and DJ tabs (a bottom bar on phones, a side rail on desktop). The home page has Quick picks, language carousels and artist pages. A mini-player opens a full-screen player with Up next, Lyrics and Related tabs, and the whole app re-tints itself to match each song's artwork. Liked songs and recently played are saved on your device.
+* 🎚️ **Two decks + crossfader.** Deck A and Deck B, each with spinning vinyl, waveform seek, a volume fader and tempo control. An equal-power crossfader blends them.
+* 🔁 **AutoMix.** The next track loads silently on the idle deck about 45 seconds early, then crossfades in before the current song ends. You can set the fade to CUT, 4, 8, 12 or 16 seconds. It works like a non-stop radio.
+* 🎯 **Hot cues.** Each deck has 4 cue points: click to set, click again to jump, right-click to clear.
+* 🎤 **Synced lyrics.** Karaoke-highlighted lyrics follow the deck that's on air. If the timing is off, you can shift it with the ± sync nudge.
+* 🔎 **Library.** Filter by language (नेपाली / हिन्दी / English) or by artist, and search instantly. Each song can be mixed in, loaded to deck A or B, or added to the queue.
+* 📋 **Queue.** Reorder or remove songs. AutoMix plays the queue first, then carries on through your current library view. Shuffle is available.
+* ⚡ **No lag.** YouTube video IDs and LRCLIB lyric IDs are resolved ahead of time, so nothing is searched while you play. Lyrics for both decks load in advance, and every song has backup videos in case one won't play.
+* 💾 **Resume.** Both decks, their positions, the queue and your settings are saved, so you pick up where you left off.
+* ⌨️ **Shortcuts.** `Space` play/pause · `M` mix · `←/→` crossfader · `A` AutoMix · `S` shuffle · `N` next · `1–4` hot cues · `/` search
+* 📱 **PWA plus lock-screen controls** through the Media Session API.
 
 ---
 
-## 🎤 Artists
+## 🎨 Brand
 
-Nsangeet currently features music from:
+**WUBZ**, named after the "wub-wub" of a bass drop. The logo is a sound wave falling from a bar, with the bars wobbling like bass. The bar is a nod to the Devanagari headline (शिरोरेखा). The gradient runs from laligurans red to saffron. Files are in `public/brand/` (`wubz-mark.svg` app icon, `wubz-square.svg` full-bleed version, `wubz-glyph.svg` single-colour glyph).
 
-* Sabin Rai
-* John Rai
-* Bartika Eam Rai
-* Ankita Pun
-* Sajjan Raj Vaidya
-* Sushant KC
-* Samir Shrestha
-* The Elements
-* The Tribal Rain
+## 🎵 The catalog
 
-**45 songs · 9 artists**
+`app/data/catalog.json` is generated from the seed list in `scripts/songs.mjs`:
 
----
-
-## 🎧 How It Works
-
-```text
-Choose an Artist
-       ↓
-Choose / Start Playing
-       ↓
-Music + Synchronized Lyrics
-       ↓
-Automatic Next Track
-       ↓
-Keep Listening
+```bash
+node scripts/build-catalog.mjs          # resolves only new songs
+node scripts/build-catalog.mjs --fresh  # re-resolve everything
 ```
 
-The goal is to make listening feel less like browsing a music library and more like turning on a **Nepali radio station**.
+For each song, the script finds up to 3 embeddable YouTube uploads (checked with oEmbed) and the best-matching LRCLIB lyrics record. To add songs, append `[title, artist]` to the right language list and run the script again.
 
 ---
 
@@ -76,6 +48,8 @@ The goal is to make listening feel less like browsing a music library and more l
 * **Next.js**
 * **TypeScript**
 * **React**
+* **YouTube IFrame API** (audio decks)
+* **LRCLIB** (synced lyrics)
 * **CSS**
 * **Progressive Web App (PWA)**
 * **Vercel**
@@ -130,17 +104,17 @@ http://localhost:3000
 
 Most music platforms are designed around searching, playlists, and constantly choosing what to play next.
 
-Nsangeet takes a simpler approach:
+WUBZ takes a simpler approach:
 
-> **Pick an artist. Press play. Let the music flow.**
+> **Press play. Let AutoMix keep the floor moving — or grab the crossfader yourself.**
 
-The project was built around the feeling of listening to a familiar radio station, but with the convenience of modern web technology and synchronized lyrics.
+It started as a cozy Nepali radio and grew into a DJ booth: the same always-on feeling, now with two decks, three languages and live mixing.
 
 ---
 
 ## 📱 PWA
 
-Nsangeet can be installed as an application on supported devices.
+WUBZ can be installed as an application on supported devices.
 
 This allows the experience to feel more like a native music app while still being delivered through the web.
 
@@ -148,7 +122,7 @@ This allows the experience to feel more like a native music app while still bein
 
 ## ⚠️ Copyright & Music
 
-Nsangeet is a personal/experimental project created for educational and entertainment purposes.
+WUBZ is a personal/experimental project created for educational and entertainment purposes.
 
 Music, lyrics, artwork, and other copyrighted materials belong to their respective owners and artists.
 
@@ -158,7 +132,7 @@ This project does not claim ownership of the original music or lyrics.
 
 ## 🌐 Live Demo
 
-🎧 **Listen to Nsangeet:**
+🎧 **Listen to WUBZ:**
 https://nsangeet.vercel.app/
 
 ---
@@ -175,4 +149,4 @@ Built with ❤️ for Nepali music.
 
 If you like the project, consider giving the repository a ⭐ on GitHub.
 
-**Turn on the radio. Pick an artist. Let the music play. 🇳🇵🎵**
+**Load a deck. Drop the fader. Let the music play. 🇳🇵🇮🇳🌍🎵**

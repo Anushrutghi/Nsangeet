@@ -1,13 +1,13 @@
 {
-  "name": "Nsangeet — नेपाली संगीतको रेडियो",
-  "short_name": "Nsangeet",
-  "description": "Nepali music radio — 9 artists, 45 hit songs with karaoke-synced lyrics. Created by Anushrut Ghimire.",
+  "name": "WUBZ",
+  "short_name": "WUBZ",
+  "description": "WUBZ: 350 Nepali, Hindi & English hits with synced lyrics, AutoMix and DJ decks. Created by Anushrut Ghimire.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#241209",
-  "theme_color": "#241209",
+  "background_color": "#0c0b10",
+  "theme_color": "#0c0b10",
   "icons": [
     {
       "src": "/icons/icon-192.png",
@@ -22,10 +22,16 @@
       "purpose": "any"
     },
     {
-      "src": "/icons/icon-512.png",
+      "src": "/icons/icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    },
+    {
+      "src": "/brand/wubz-mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
     }
   ]
 }
