@@ -182,6 +182,12 @@ await Promise.all(
     while (next < catalog.length) {
       const i = next++;
       const redoApprox = process.argv.includes("--approx") && catalog[i].sync === "approx";
+      // Timed against the captions of this exact video: better than any guess here.
+      if (catalog[i].checked) {
+        results[i] = { id: catalog[i].id, status: catalog[i].sync, note: "kept" };
+        done++;
+        continue;
+      }
       if (process.argv.includes("--only-new") && catalog[i].sync && !redoApprox) {
         results[i] = { id: catalog[i].id, status: catalog[i].sync, note: "kept" };
         done++;

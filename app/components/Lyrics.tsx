@@ -3,6 +3,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { type Track } from "../lib/catalog";
 import { fetchLyrics, lyricShift, type LyricsData } from "../lib/lyrics";
+import { useActiveLine } from "../lib/useActiveLine";
 
 export { fetchLyrics };
 
@@ -11,9 +12,11 @@ type Props = {
   time: number;
   videoDuration: number;
   deckLabel: string;
+  playing: boolean;
+  rate: number;
 };
 
-function Lyrics({ track, time, videoDuration, deckLabel }: Props) {
+function Lyrics({ track, time, videoDuration, deckLabel, playing, rate }: Props) {
   const [state, setState] = useState<{
     id: string;
     status: "loading" | "ok" | "missing";
@@ -47,22 +50,7 @@ function Lyrics({ track, time, videoDuration, deckLabel }: Props) {
   const offset = autoOffset + userNudge;
   const lines = data?.lines;
 
-  const active = useMemo(() => {
-    if (!lines?.length) return -1;
-    // Binary search for the last line whose time has passed.
-    let lo = 0;
-    let hi = lines.length - 1;
-    let ans = -1;
-    const t = time - offset;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (lines[mid].time <= t) {
-        ans = mid;
-        lo = mid + 1;
-      } else hi = mid - 1;
-    }
-    return ans;
-  }, [lines, time, offset]);
+  const active = useActiveLine(lines, time, offset, playing, rate);
 
   // Keep the active line centred unless the listener is scrolling.
   useEffect(() => {

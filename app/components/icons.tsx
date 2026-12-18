@@ -57,3 +57,5 @@ export const RemixNavIcon = ({ size = 24 }: P) =>
   svg(size, "M7 2v11h3v9l7-12h-4l4-8z");
 export const EqIcon = ({ size = 20 }: P) =>
   svg(size, "M3 17v2h6v-2zM3 5v2h10V5zm10 16v-2h8v-2h-8v-2h-2v6zM7 9v2H3v2h4v2h2V9zm14 4v-2H11v2zm-6-4h2V7h4V5h-4V3h-2z");
+export const HeadphonesIcon = ({ size = 24 }: P) =>
+  svg(size, "M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h4v-8H5v-1a7 7 0 0 1 14 0v1h-4v8h4a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z");

@@ -3,7 +3,7 @@
 import { createContext, memo, useContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { LANG_SHORT, thumb, type Track } from "../lib/catalog";
-import { HeartIcon, MoreIcon, PlayNextIcon, PlusIcon } from "./icons";
+import { HeartIcon, MoreIcon, PlayIcon, PlayNextIcon, PlusIcon } from "./icons";
 
 export type Actions = {
   play: (list: Track[], t: Track, from: string) => void;
@@ -36,6 +36,41 @@ export function Art({ track, big = false, className = "" }: { track: Track; big?
 }
 
 /**
+ * Full-bleed colour taken from the cover. A new colour fades in over the old
+ * one, so only opacity animates.
+ */
+export function Flood({ h, s }: { h: number; s: number }) {
+  const [cur, setCur] = useState({ h, s });
+  const [prev, setPrev] = useState<{ h: number; s: number } | null>(null);
+  if (cur.h !== h || cur.s !== s) {
+    setPrev(cur);
+    setCur({ h, s });
+  }
+  const tint = (c: { h: number; s: number }) => ({ "--h": c.h, "--s": `${c.s}%` }) as React.CSSProperties;
+  return (
+    <div className="flood" aria-hidden="true">
+      {prev && <i style={tint(prev)} />}
+      <i key={`${cur.h}-${cur.s}`} className="in" style={tint(cur)} />
+    </div>
+  );
+}
+
+/** A cover as a record sleeve; the record slides out while the song plays. */
+function Sleeve({ track }: { track: Track }) {
+  return (
+    <span className="sleeve">
+      <span className="disc">
+        <span className="disc-spin">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={thumb(track)} alt="" draggable={false} />
+        </span>
+      </span>
+      <Art track={track} big />
+    </span>
+  );
+}
+
+/**
  * Cover art that animates song changes: the old cover slides out while the
  * new one slides in (direction follows next / previous).
  */
@@ -45,12 +80,15 @@ export function SwapArt({
   className = "",
   stackClass = "",
   dir = 1,
+  record = false,
 }: {
   track: Track;
   big?: boolean;
   className?: string;
   stackClass?: string;
   dir?: 1 | -1;
+  /** Show the cover as a sleeve with a record in it. */
+  record?: boolean;
 }) {
   const [cur, setCur] = useState(track);
   const [out, setOut] = useState<{ t: Track; dir: 1 | -1 } | null>(null);
@@ -69,11 +107,11 @@ export function SwapArt({
     <span className={`swap-stack ${stackClass}`}>
       {out && (
         <span className="swap-out" key={`o-${out.t.id}`} style={{ "--dir": out.dir } as React.CSSProperties}>
-          <Art track={out.t} big={big} />
+          {record ? <Sleeve track={out.t} /> : <Art track={out.t} big={big} />}
         </span>
       )}
-      <span className={`swap-in ${out ? "go" : ""}`} key={cur.id} style={{ "--dir": inDir } as React.CSSProperties}>
-        <Art track={track} big={big} className={className} />
+      <span className={`swap-in ${out ? "go" : ""} ${className}`} key={cur.id} style={{ "--dir": inDir } as React.CSSProperties}>
+        {record ? <Sleeve track={track} /> : <Art track={track} big={big} />}
       </span>
     </span>
   );
@@ -187,7 +225,13 @@ export const TrackCard = memo(function TrackCard({ track, list, from }: { track:
     <button type="button" className={`card ${now ? "now" : ""}`} onClick={() => a.play(list, track, from)}>
       <span className="card-art">
         <Art track={track} big />
-        {now && <EqBars />}
+        {now ? (
+          <EqBars />
+        ) : (
+          <span className="card-play" aria-hidden="true">
+            <PlayIcon size={24} />
+          </span>
+        )}
       </span>
       <span className="card-title">{track.title}</span>
       <span className="card-sub">{track.artist}</span>

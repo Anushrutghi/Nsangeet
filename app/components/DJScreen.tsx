@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback } from "react";
-import { getEngine, type EngineState, type Side } from "../lib/engine";
+import { memo, useCallback } from "react";
+import { getEngine, useEngine, type Side } from "../lib/engine";
 import Deck from "./Deck";
 import { MixIcon, ShuffleIcon } from "./icons";
 
 const MIX_LENGTHS = [0, 4, 8, 12, 16];
 
-export default function DJScreen({ s }: { s: EngineState }) {
+function DJScreen() {
+  const s = useEngine(true);
   const engine = getEngine();
   const live = engine.live();
   const idle: Side = live === 0 ? 1 : 0;
@@ -114,3 +115,5 @@ export default function DJScreen({ s }: { s: EngineState }) {
     </div>
   );
 }
+
+export default memo(DJScreen);

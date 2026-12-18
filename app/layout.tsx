@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { DM_Sans, Fraunces, Yatra_One } from "next/font/google";
+import { Anton, DM_Sans, Mukta, Unbounded } from "next/font/google";
 import ServiceWorkerRegister from "./components/ServiceWorkerRegister";
 import "./globals.css";
 
@@ -8,15 +8,21 @@ const dmSans = DM_Sans({
   subsets: ["latin"],
 });
 
-const fraunces = Fraunces({
-  variable: "--font-fraunces",
+const unbounded = Unbounded({
+  variable: "--font-unbounded",
   subsets: ["latin"],
 });
 
-const yatraOne = Yatra_One({
-  variable: "--font-yatra-one",
+const anton = Anton({
+  variable: "--font-anton",
   weight: "400",
-  subsets: ["latin", "devanagari"],
+  subsets: ["latin"],
+});
+
+const mukta = Mukta({
+  variable: "--font-mukta",
+  weight: "800",
+  subsets: ["devanagari"],
 });
 
 export const metadata: Metadata = {
@@ -80,7 +86,7 @@ export const metadata: Metadata = {
     title: "WUBZ",
   },
   other: {
-    "theme-color": "#0c0b10",
+    "theme-color": "#0b0a0c",
     author: "Anushrut Ghimire",
   },
 };
@@ -93,7 +99,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="ne"
       suppressHydrationWarning
-      className={`${dmSans.variable} ${fraunces.variable} ${yatraOne.variable}`}
+      className={`${dmSans.variable} ${unbounded.variable} ${anton.variable} ${mukta.variable}`}
     >
       <body>
         <script

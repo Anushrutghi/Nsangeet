@@ -18,6 +18,8 @@ export type Track = {
   lyricOffset?: number;
   /** Audit result: exact = video and lyrics lengths match. */
   sync?: "exact" | "approx" | "plain" | "none";
+  /** Timing was confirmed against the captions of this exact video. */
+  checked?: boolean;
   /** A DJ remix upload (Remix section) rather than an original. */
   remix?: boolean;
 };

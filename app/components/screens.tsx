@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useDeferredValue, useMemo, useState } from "react";
+import { memo, useContext, useDeferredValue, useMemo, useRef, useState } from "react";
 import {
   CATALOG,
   LANGS,
@@ -19,7 +19,7 @@ import {
   SearchNavIcon,
   ShuffleIcon,
 } from "./icons";
-import { SectionHead, TrackCard, TrackRow, useActions } from "./ui";
+import { Art, NowCtx, SectionHead, TrackCard, TrackRow, useActions } from "./ui";
 
 // ---------- helpers ----------
 
@@ -86,6 +86,84 @@ function Carousel({
           <TrackCard key={t.id} track={t} list={tracks} from={from} />
         ))}
       </div>
+    </section>
+  );
+}
+
+/** One song each from the first few artists, so the cover deck has variety. */
+function headliners(lang: Lang, n: number) {
+  const seen = new Set<string>();
+  return BY_LANG[lang]
+    .filter((t) => {
+      const who = primaryArtist(t.artist);
+      return !seen.has(who) && !!seen.add(who);
+    })
+    .slice(0, n);
+}
+
+/** Swipeable deck of covers. Tap a side cover to bring it forward. */
+function CoverDeck({ tracks }: { tracks: Track[] }) {
+  const a = useActions();
+  const now = useContext(NowCtx);
+  const [i, setI] = useState(0);
+  const [dir, setDir] = useState<1 | -1>(1);
+  const from = useRef<number | null>(null);
+  const swiped = useRef(false);
+  const n = tracks.length;
+  const half = Math.floor(n / 2);
+  const mid = tracks[i];
+  const go = (by: number) => {
+    setDir(by < 0 ? -1 : 1);
+    setI((v) => (v + by + n) % n);
+  };
+  return (
+    <section className="cover-deck" aria-label="Featured songs">
+      <div
+        className="covers"
+        onPointerDown={(e) => {
+          from.current = e.clientX;
+          swiped.current = false;
+        }}
+        onPointerUp={(e) => {
+          const dx = from.current == null ? 0 : e.clientX - from.current;
+          from.current = null;
+          if (Math.abs(dx) < 36) return;
+          swiped.current = true;
+          go(dx < 0 ? 1 : -1);
+        }}
+        onPointerCancel={() => {
+          from.current = null;
+        }}
+      >
+        {tracks.map((t, k) => {
+          const o = ((k - i + n + half) % n) - half;
+          const far = Math.abs(o);
+          return (
+            <button
+              key={t.id}
+              type="button"
+              className="cover"
+              style={{ "--o": o, "--far": far, zIndex: 10 - far } as React.CSSProperties}
+              aria-label={o === 0 ? `Play ${t.title}` : `Show ${t.title}`}
+              tabIndex={far > 1 ? -1 : 0}
+              onClick={() => {
+                if (swiped.current) swiped.current = false;
+                else if (o === 0) a.play(tracks, t, "Featured");
+                else go(o);
+              }}
+            >
+              <Art track={t} big />
+            </button>
+          );
+        })}
+      </div>
+      <div className="cover-meta" key={mid.id} style={{ "--dir": dir } as React.CSSProperties}>
+        <h1>{mid.title}</h1>
+        <p>{mid.artist}</p>
+      </div>
+      <button type="button" className="pill primary" onClick={() => a.play(tracks, mid, "Featured")}>
+        <PlayIcon size={22} /> {now === mid.id ? "Play again" : "Play"}
+      </button>
     </section>
   );
 }
@@ -255,6 +333,13 @@ export const Home = memo(function Home({
   recents: string[];
   likes: string[];
 }) {
+  const featured = useMemo(
+    () =>
+      lang === "all"
+        ? interleave(headliners("ne", 3), headliners("hi", 2), headliners("en", 2))
+        : headliners(lang, 7),
+    [lang],
+  );
   const quick = useMemo(() => {
     const src =
       lang === "all"
@@ -324,6 +409,7 @@ export const Home = memo(function Home({
       <LangChips value={lang} onChange={onLang} />
 
       <div className="lang-swap" key={lang}>
+        <CoverDeck tracks={featured} />
         {recentTracks.length > 0 && (
           <Carousel
             title="Listen again"
@@ -413,7 +499,6 @@ export const SearchScreen = memo(function SearchScreen() {
         <SearchNavIcon />
         <input
           id="app-search"
-          autoFocus
           type="search"
           placeholder="Songs, artists…"
           value={q}
