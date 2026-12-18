@@ -1,10 +1,11 @@
+import { useSyncExternalStore } from "react";
 // DJ engine: two YouTube "decks", an equal-power crossfader, AutoMix,
 // queue and resume. Lives outside React so playback logic never depends
 // on render timing; components subscribe via useSyncExternalStore.
 
 import { CATALOG, TRACK_BY_ID, type Lang, type Track } from "./catalog";
-import { dropPoint } from "./lyrics";
-import { barSeconds, beatStore, fx, secondsToNextBar, setBeat, unlockAudio } from "./sfx";
+import { remixSegment } from "./lyrics";
+import { fx, unlockAudio } from "./sfx";
 import { YT_STATE, loadYouTubeApi, type YTPlayer } from "./youtube";
 
 export type Side = 0 | 1;
@@ -62,6 +63,8 @@ const emptyDeck = (): DeckState => ({
 });
 
 const SAVE_KEY = "nsangeet-dj-v2";
+/** Auto Remix: seconds the next song plays, fading in, before its hook. */
+const DROP_LEAD = 2.2;
 
 type Saved = {
   a?: { id: string; t: number };
@@ -118,8 +121,26 @@ export class DJEngine {
     return () => this.listeners.delete(fn);
   };
   getSnapshot = () => this.state;
+  /**
+   * Same state, but only replaced when something other than a deck's clock or
+   * the crossfader position changes. The clock moves 4×/s (the fader 25×/s
+   * during a mix), so only the few components that show it should follow it.
+   */
+  getSlow = () => this.slow;
+  private slow: EngineState = this.state;
+  private sameButClock(a: EngineState, b: EngineState) {
+    for (const k of Object.keys(b) as (keyof EngineState)[])
+      if (k !== "decks" && k !== "xf" && a[k] !== b[k]) return false;
+    if (a.xf < 0.5 !== b.xf < 0.5) return false;
+    return ([0, 1] as Side[]).every((d) => {
+      const x = a.decks[d];
+      const y = b.decks[d];
+      return x === y || (Object.keys(y) as (keyof DeckState)[]).every((k) => k === "time" || x[k] === y[k]);
+    });
+  }
   private set(patch: Partial<EngineState>) {
     this.state = { ...this.state, ...patch };
+    if (!this.sameButClock(this.slow, this.state)) this.slow = this.state;
     this.listeners.forEach((l) => l());
   }
   private patchDeck(d: Side, patch: Partial<DeckState>) {
@@ -376,6 +397,22 @@ export class DJEngine {
     this.releaseKeepAlive();
   }
 
+  /** Does either deck mean to be playing? */
+  wantsPlay() {
+    return this.intent[0] || this.intent[1];
+  }
+
+  /** Stop everything: another player is taking over. */
+  halt() {
+    this.stopRemix();
+    if (this.mix) this.finishMix(false);
+    for (const d of [0, 1] as Side[]) {
+      if (this.pending[d]) this.pending[d]!.play = false;
+      this.pause(d);
+    }
+    this.set({ needsGesture: false });
+  }
+
   toggle(d: Side) {
     if (this.state.decks[d].playing) this.pause(d);
     else this.play(d);
@@ -473,16 +510,15 @@ export class DJEngine {
 
   // ---------- Auto Remix ----------
   // Plays the hook of every song back to back: each track starts at its
-  // chorus (found from the synced lyrics), plays segLen seconds, and a riser
-  // + crossfade + boom drops the next one in — a non-stop DJ megamix.
+  // chorus (found from the synced lyrics) and plays about segLen seconds. The
+  // next one fades in under it and lands on the first word of its own hook.
   private remixList: Track[] = [];
   private remixIdx = 0;
   private remixPreparing = false;
-  /** Pending beat-locked drop (timers), so only one is ever scheduled. */
-  private dropTimers: number[] = [];
+  /** Per deck: video time where its hook is sung. */
+  private hooks = [0, 0];
+  private dropTimer = 0;
   private dropPending = false;
-  /** True when Auto Remix switched the beat layer on (and so turns it off). */
-  private remixOwnsBeat = false;
 
   private patchRemix(p: Partial<RemixState>) {
     this.set({ remix: { ...this.state.remix, ...p } });
@@ -503,40 +539,29 @@ export class DJEngine {
     this.remixList = shuffled;
     this.remixIdx = 0;
     this.cancelDrop();
-    // The beat layer is the backbone of the mix: it keeps one steady groove
-    // running under every song, and each new song drops on its downbeat.
-    if (!beatStore.get().on) {
-      setBeat({ on: true });
-      this.remixOwnsBeat = true;
-    }
     if (this.mix) this.finishMix(true);
     this.patchRemix({ on: true, count: 1, source, ends: [null, null], flash: Date.now() });
     const live = this.live();
     const other: Side = live === 0 ? 1 : 0;
     const t = shuffled[0];
-    const at = await dropPoint(t, t.duration ?? 0);
-    if (!this.state.remix.on) return;
+    const { hook, end } = await remixSegment(t, this.state.remix.segLen);
+    if (!this.state.remix.on || this.remixList !== shuffled) return;
     if (this.state.decks[other].playing) this.pause(other);
-    this.load(live, t, { play: true, at });
+    this.load(live, t, { play: true, at: Math.max(0, hook - 1) });
     this.setXf(live === 0 ? 0 : 1);
-    this.setRemixEnd(live, at + this.state.remix.segLen);
-    if (this.state.remix.fx) fx("horn");
+    this.setRemixEnd(live, end);
+    if (this.state.remix.fx) fx("boom");
     void this.prepareRemix();
   }
 
   stopRemix() {
     if (!this.state.remix.on) return;
     this.cancelDrop();
-    if (this.remixOwnsBeat) {
-      setBeat({ on: false });
-      this.remixOwnsBeat = false;
-    }
     this.patchRemix({ on: false, ends: [null, null] });
   }
 
   private cancelDrop() {
-    this.dropTimers.forEach((t) => window.clearTimeout(t));
-    this.dropTimers = [];
+    window.clearTimeout(this.dropTimer);
     this.dropPending = false;
   }
 
@@ -554,58 +579,62 @@ export class DJEngine {
       const other: Side = this.live() === 0 ? 1 : 0;
       this.remixIdx = (this.remixIdx + 1) % this.remixList.length;
       const t = this.remixList[this.remixIdx];
-      const at = await dropPoint(t, t.duration ?? 0);
+      const { hook, end } = await remixSegment(t, this.state.remix.segLen);
       if (!this.state.remix.on) return;
-      this.load(other, t, { play: false, at });
-      this.setRemixEnd(other, at + this.state.remix.segLen);
+      this.hooks[other] = hook;
+      this.load(other, t, { play: false, at: Math.max(0, hook - DROP_LEAD) });
+      this.setRemixEnd(other, end);
     } finally {
       this.remixPreparing = false;
     }
   }
 
   /**
-   * Bring `to` in so it lands exactly on a downbeat of the beat layer.
-   * The beat never stops: the old song fades out over the bar before the
-   * drop, the new one is fully in on the "one", and the riser and boom are
-   * timed to that same bar. `minLead` is the least time (s) before the drop.
+   * Bring `to` in so its hook lands on the drop. It starts a moment before the
+   * hook; from then on everything (fade, riser, boom, visuals) is timed from
+   * that video's own clock, so a slow start can't push the drop off.
    */
-  private remixDrop(to: Side, minLead = 0.6) {
+  private remixDrop(to: Side) {
     if (this.dropPending) return;
-    const bar = barSeconds();
-    const toBar = secondsToNextBar();
-    const remixFx = this.state.remix.fx;
-    if (toBar == null) {
-      // Beat layer was switched off: plain crossfade.
-      this.mixTo(to, 2.5);
-      this.patchRemix({ count: this.state.remix.count + 1, flash: Date.now() });
-      if (remixFx) fx("boom");
-      return;
-    }
-    // Fade over one bar (at most 2.5 s), ending on a downbeat at least
-    // minLead + fade seconds away.
-    const fade = Math.min(bar, 2.5);
-    let dropIn = toBar;
-    while (dropIn < minLead + fade) dropIn += bar;
     this.dropPending = true;
-    if (remixFx && dropIn > 1.5) fx("riser", { duration: dropIn - 0.05 });
-    const n = this.state.remix.count + 1;
-    if (remixFx) {
-      fx("boom", { delay: dropIn });
-      if (n % 3 === 0) fx("horn", { delay: dropIn });
-      else if (n % 4 === 1) fx("scratch", { delay: dropIn - bar / 4 });
+    const asked = performance.now();
+    const withFx = this.state.remix.fx;
+    let rising = false;
+    this.mixTo(to, DROP_LEAD);
+    const land = () => {
+      this.dropPending = false;
+      if (this.state.remix.on) this.patchRemix({ count: this.state.remix.count + 1, flash: Date.now() });
+    };
+    const watch = () => {
+      if (!this.state.remix.on) return;
+      const left = this.untilHook(to);
+      if (!this.state.decks[to].playing || left == null) {
+        if (performance.now() - asked > 8000) land();
+        else this.dropTimer = window.setTimeout(watch, 40);
+        return;
+      }
+      if (!rising) {
+        rising = true;
+        if (withFx && left > 0.8) fx("riser", { duration: left - 0.05 });
+      }
+      if (left > 0.3) {
+        this.dropTimer = window.setTimeout(watch, 40);
+        return;
+      }
+      if (withFx) fx("boom", { delay: Math.max(0, left) });
+      this.dropTimer = window.setTimeout(land, Math.max(0, left * 1000));
+    };
+    watch();
+  }
+
+  /** Seconds until the hook of the song on deck `d` is sung. */
+  private untilHook(d: Side): number | null {
+    try {
+      const t = this.players[d]?.getCurrentTime();
+      return t == null ? null : (this.hooks[d] - t) / (this.state.decks[d].rate || 1);
+    } catch {
+      return null;
     }
-    this.dropTimers.push(
-      window.setTimeout(() => {
-        if (!this.state.remix.on) return;
-        this.mixTo(to, fade);
-      }, (dropIn - fade) * 1000),
-      window.setTimeout(() => {
-        this.dropPending = false;
-        this.dropTimers = [];
-        if (!this.state.remix.on) return;
-        this.patchRemix({ count: n, flash: Date.now() });
-      }, dropIn * 1000)
-    );
   }
 
   private remixTick(live: Side, L: DeckState) {
@@ -619,8 +648,8 @@ export class DJEngine {
       if (left < 20) void this.prepareRemix();
       return;
     }
-    // Schedule the drop ahead of time so the riser can build into it.
-    if (left <= 6.5) this.remixDrop(other, 3.5);
+    // Start early enough for the new hook to land as this line ends.
+    if (left <= DROP_LEAD + 0.3) this.remixDrop(other);
   }
 
   /** Player "next": a quick blend into the next track. */
@@ -802,6 +831,9 @@ export class DJEngine {
       // Wait for the incoming deck to actually make sound (max 6s).
       if (this.state.decks[m.to].playing || now - m.asked > 6000) m.start = now;
       else return;
+      // Remix: be fully in exactly when the hook is sung.
+      const left = this.dropPending ? this.untilHook(m.to) : null;
+      if (left != null) m.dur = Math.max(250, Math.min(4000, left * 1000));
     }
     const k = Math.min(1, (now - m.start) / m.dur);
     const ease = k * k * (3 - 2 * k);
@@ -925,7 +957,7 @@ export class DJEngine {
     if (now - this.lastPosition < 1000 || !("mediaSession" in navigator)) return;
     this.lastPosition = now;
     const L = this.state.decks[this.live()];
-    if (!L.track || L.duration <= 0) return;
+    if (!L.track || L.duration <= 0 || !this.wantsPlay()) return;
     try {
       navigator.mediaSession.setPositionState({
         duration: L.duration,
@@ -1045,4 +1077,11 @@ let engine: DJEngine | null = null;
 export function getEngine() {
   if (!engine) engine = new DJEngine();
   return engine;
+}
+
+/** Engine state for React. Pass clock = true only where time is displayed. */
+export function useEngine(clock = false) {
+  const e = getEngine();
+  const get = clock ? e.getSnapshot : e.getSlow;
+  return useSyncExternalStore(e.subscribe, get, get);
 }

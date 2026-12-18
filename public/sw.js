@@ -29,6 +29,9 @@ self.addEventListener("fetch", (event) => {
   // Never cache cross-origin (YouTube iframe, LRCLIB via our API, etc.)
   if (url.origin !== self.location.origin) return;
 
+  // The catalog's terms rule out offline copies; audio files are too big to keep.
+  if (url.pathname.startsWith("/api/songs") || url.pathname.startsWith("/music/")) return;
+
   // Navigation: network first, fall back to cached shell for offline start.
   if (request.mode === "navigate") {
     event.respondWith(

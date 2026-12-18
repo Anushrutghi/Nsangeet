@@ -43,6 +43,11 @@ function waveform(seed: string, n = 96) {
   return out;
 }
 
+/** The bars never change during a song; progress is a clip over a second copy. */
+const WaveBars = memo(function WaveBars({ bars }: { bars: number[] }) {
+  return bars.map((h, i) => <span key={i} style={{ height: `${h * 100}%` }} />);
+});
+
 function Deck({ side, deck, live, gain, onToggle, onSeek, onCue, onRate, onVolume, onSkip }: Props) {
   const { track, playing, buffering, time, duration, rate, volume, cues } = deck;
   const label = side === 0 ? "A" : "B";
@@ -123,13 +128,12 @@ function Deck({ side, deck, live, gain, onToggle, onSeek, onCue, onRate, onVolum
         onPointerDown={seekFromPointer}
         onPointerMove={(e) => e.buttons > 0 && seekFromPointer(e)}
       >
-        {bars.map((h, i) => (
-          <span
-            key={i}
-            className={i / bars.length < progress ? "done" : ""}
-            style={{ height: `${h * 100}%` }}
-          />
-        ))}
+        <div className="wave-bars">
+          <WaveBars bars={bars} />
+        </div>
+        <div className="wave-bars done" style={{ clipPath: `inset(0 ${100 - progress * 100}% 0 0)` }}>
+          <WaveBars bars={bars} />
+        </div>
         {duration > 0 &&
           cues.map((c, i) =>
             c == null ? null : (

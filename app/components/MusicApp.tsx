@@ -2,8 +2,11 @@
 
 import Image from "next/image";
 import {
+  Activity,
   useCallback,
+  useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -17,13 +20,16 @@ import {
   type Lang,
   type Track,
 } from "../lib/catalog";
-import { getEngine, type Side } from "../lib/engine";
+import { getEngine, useEngine, type Side } from "../lib/engine";
+import { freePlayer } from "../lib/freeplayer";
 import { useArtColor } from "../lib/useArtColor";
 import { pushRecent, toggleLike, userStore } from "../lib/userdata";
 import DJScreen from "./DJScreen";
+import { FreeMini, FreeScreen, useFreeId, useFreePlaying } from "./FreeScreen";
 import RemixScreen from "./RemixScreen";
 import {
   DJNavIcon,
+  HeadphonesIcon,
   HomeIcon,
   LibraryNavIcon,
   NextIcon,
@@ -33,7 +39,7 @@ import {
   SearchNavIcon,
 } from "./icons";
 import { fetchLyrics } from "./Lyrics";
-import PlayerSheet, { SeekBar } from "./PlayerSheet";
+import PlayerSheet, { DeckSeek } from "./PlayerSheet";
 import {
   ARTIST_BY_NAME,
   ArtistScreen,
@@ -42,14 +48,15 @@ import {
   PlaylistScreen,
   SearchScreen,
 } from "./screens";
-import { ActionsCtx, Art, LikesCtx, NowCtx, SwapArt, type Actions } from "./ui";
+import { ActionsCtx, LikesCtx, NowCtx, SwapArt, type Actions } from "./ui";
 
-type Tab = "home" | "search" | "remix" | "library" | "dj";
+type Tab = "home" | "search" | "remix" | "library" | "dj" | "free";
 
 const NAV: { id: Tab; label: string }[] = [
   { id: "home", label: "Home" },
   { id: "search", label: "Search" },
   { id: "remix", label: "Remix" },
+  { id: "free", label: "BG Play" },
   { id: "library", label: "Library" },
   { id: "dj", label: "DJ" },
 ];
@@ -59,26 +66,28 @@ function NavIcon({ id, on }: { id: Tab; on: boolean }) {
   if (id === "search") return <SearchNavIcon />;
   if (id === "library") return <LibraryNavIcon filled={on} />;
   if (id === "remix") return <RemixNavIcon />;
+  if (id === "free") return <HeadphonesIcon />;
   return <DJNavIcon />;
 }
 
 export default function MusicApp() {
   const engine = getEngine();
-  const s = useSyncExternalStore(
-    engine.subscribe,
-    engine.getSnapshot,
-    engine.getSnapshot,
-  );
+  const s = useEngine();
   const user = useSyncExternalStore(
     userStore.subscribe,
     userStore.get,
     userStore.server,
   );
+  const freeId = useFreeId();
+  const freePlaying = useFreePlaying();
+  const freeOn = !!freeId;
   const hostA = useRef<HTMLDivElement | null>(null);
   const hostB = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLElement | null>(null);
 
   const [tab, setTab] = useState<Tab>("home");
+  // The tab bar reacts at once; the screen follows as soon as it is ready.
+  const shownTab = useDeferredValue(tab);
   const [artist, setArtist] = useState<string | null>(null);
   const [playlist, setPlaylist] = useState<string | null>(null);
   // Which way the next screen slides in: +1 from the right, -1 from the left.
@@ -112,6 +121,16 @@ export default function MusicApp() {
   const hue = useArtColor(track ? thumb(track) : null);
   const likes = useMemo(() => new Set(user.likes), [user.likes]);
 
+  // Only one player at a time: the last one the user started wins.
+  useEffect(() => {
+    if (freePlaying) engine.halt();
+  }, [engine, freePlaying, freeId]);
+  useEffect(() => {
+    if (!anyPlaying || !freePlayer.get().track) return;
+    if (engine.wantsPlay()) freePlayer.close();
+    else engine.halt();
+  }, [engine, anyPlaying]);
+
   // Remember what actually got played.
   useEffect(() => {
     if (track && deck.playing) pushRecent(track.id);
@@ -126,9 +145,9 @@ export default function MusicApp() {
   }, [ta, tb]);
 
   // Scroll to top when switching screens.
-  useEffect(() => {
+  useLayoutEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
-  }, [tab, artist, playlist]);
+  }, [shownTab, artist, playlist]);
 
   const actions = useMemo<Actions>(
     () => ({
@@ -170,6 +189,7 @@ export default function MusicApp() {
     setTab(t);
     setArtist(null);
     setPlaylist(null);
+    if (t === "search") window.setTimeout(() => document.getElementById("app-search")?.focus(), 60);
   };
 
   // ----- keyboard shortcuts -----
@@ -182,6 +202,15 @@ export default function MusicApp() {
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
+      const fp = freePlayer.get();
+      if (fp.track && [" ", "n", "p", "arrowleft", "arrowright"].includes(k)) {
+        e.preventDefault();
+        if (k === " ") freePlayer.toggle();
+        else if (k === "n") freePlayer.step(1);
+        else if (k === "p") freePlayer.step(-1);
+        else freePlayer.seek(fp.time + (k === "arrowright" ? 10 : -10));
+        return;
+      }
       if (k === " ") {
         e.preventDefault();
         engine.toggle(engine.live());
@@ -221,7 +250,7 @@ export default function MusicApp() {
 
   // ----- Media Session -----
   useEffect(() => {
-    if (!("mediaSession" in navigator) || !track) return;
+    if (freeOn || !("mediaSession" in navigator) || !track) return;
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title,
@@ -233,9 +262,9 @@ export default function MusicApp() {
       });
     } catch {}
     document.title = `${track.title} · ${track.artist} — WUBZ`;
-  }, [track]);
+  }, [track, freeOn]);
   useEffect(() => {
-    if (!("mediaSession" in navigator)) return;
+    if (freeOn || !("mediaSession" in navigator)) return;
     const ms = navigator.mediaSession;
     try {
       ms.playbackState = anyPlaying ? "playing" : "paused";
@@ -256,12 +285,15 @@ export default function MusicApp() {
       "seekto",
       (d) => d.seekTime != null && engine.seek(engine.live(), d.seekTime),
     );
-  }, [engine, anyPlaying]);
+  }, [engine, anyPlaying, freeOn]);
 
-  const onSeek = useCallback(
-    (t: number) => engine.seek(engine.live(), t),
-    [engine],
-  );
+  const dequeue = useCallback((id: string) => engine.dequeue(id), [engine]);
+  const clearQueue = useCallback(() => engine.clearQueue(), [engine]);
+  const closeOverlay = useCallback(() => {
+    setSdir(-1);
+    setArtist(null);
+    setPlaylist(null);
+  }, []);
   const upcoming = useMemo(
     () => (sheet ? engine.upcoming(15) : []),
     // Recompute when the decks/queue change or the sheet opens.
@@ -276,49 +308,42 @@ export default function MusicApp() {
   const overlay = !!(artistInfo || playlistInfo);
   const otherDeck = s.decks[live === 0 ? 1 : 0].track;
 
-  const style = { "--h": hue.h, "--s": `${hue.s}%` } as React.CSSProperties;
-  // The whole app's ambience follows what's playing: language of the song,
-  // or club mode while a remix is running.
-  const vibe = s.remix.on || track?.remix ? "remix" : (track?.lang ?? "none");
+  // Only the players take the song's colour, so changing song never restyles
+  // the whole app.
+  const tint = { "--h": hue.h, "--s": `${hue.s}%`, "--dir": engine.lastDir } as React.CSSProperties;
 
   return (
     <ActionsCtx.Provider value={actions}>
       <LikesCtx.Provider value={likes}>
         <NowCtx.Provider value={track?.id ?? null}>
-          <div
-            className={`shell vibe-${vibe} ${anyPlaying ? "is-playing" : ""} ${sheet ? "sheet-up" : ""}`}
-            style={{ ...style, "--dir": engine.lastDir } as React.CSSProperties}
-          >
-            <div className="ambience" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </div>
+          <div className={`shell ${sheet ? "sheet-up" : ""} ${s.remix.on && shownTab === "remix" && !overlay ? "party-on" : ""}`}>
             <div className="yt-hosts" aria-hidden="true">
               <div ref={hostA} />
               <div ref={hostB} />
             </div>
 
-            <nav className="rail" aria-label="Main">
-              <div className="rail-logo">
-                <Image
-                  src="/brand/wubz-mark.svg"
-                  alt="WUBZ"
-                  width={40}
-                  height={40}
-                  priority
-                  unoptimized
-                />
-              </div>
+            <div className="logo">
+              <Image src="/brand/wubz-mark.svg" alt="" width={38} height={38} priority unoptimized />
+              <span className="wordmark">WUBZ</span>
+            </div>
+            <nav
+              className="dock"
+              aria-label="Main"
+              style={{ "--i": NAV.findIndex((n) => n.id === tab), "--n": NAV.length } as React.CSSProperties}
+            >
+              <span className="dock-puck" aria-hidden="true">
+                <i />
+              </span>
               {NAV.map((n) => (
                 <button
                   key={n.id}
                   type="button"
-                  className={`nav-item ${tab === n.id && !overlay ? "on" : ""}`}
+                  className={`nav-item ${tab === n.id ? "on" : ""}`}
+                  aria-current={tab === n.id ? "page" : undefined}
                   onClick={() => goTab(n.id)}
                 >
-                  <span className="nav-pill">
-                    <NavIcon id={n.id} on={tab === n.id && !overlay} />
+                  <span className="nav-ic">
+                    <NavIcon id={n.id} on={tab === n.id} />
                   </span>
                   <span className="nav-label">{n.label}</span>
                 </button>
@@ -326,7 +351,7 @@ export default function MusicApp() {
             </nav>
 
             <main className="content" ref={scrollRef}>
-              {!overlay && (tab === "home" || tab === "library") && (
+              {!overlay && (shownTab === "home" || shownTab === "library") && (
                 <header className="appbar">
                   <div className="brand">
                     <Image
@@ -338,9 +363,9 @@ export default function MusicApp() {
                       unoptimized
                     />
                     <span
-                      className={`brand-name ${tab === "home" ? "wordmark" : ""}`}
+                      className={`brand-name ${shownTab === "home" ? "wordmark" : ""}`}
                     >
-                      {tab === "home" ? "WUBZ" : "Library"}
+                      {shownTab === "home" ? "WUBZ" : "Library"}
                     </span>
                   </div>
                   <button
@@ -354,77 +379,64 @@ export default function MusicApp() {
                 </header>
               )}
 
-              <div
-                className="screen-wrap"
-                key={
-                  artistInfo
-                    ? `a:${artistInfo.name}`
-                    : playlistInfo
-                      ? `p:${playlistInfo.id}`
-                      : tab
-                }
-                style={{ "--sdir": sdir } as React.CSSProperties}
-              >
-                {artistInfo ? (
-                  <ArtistScreen
-                    artist={artistInfo}
-                    onBack={() => {
-                      setSdir(-1);
-                      setArtist(null);
-                    }}
-                  />
-                ) : playlistInfo ? (
-                  <PlaylistScreen
-                    playlist={playlistInfo}
-                    onBack={() => {
-                      setSdir(-1);
-                      setPlaylist(null);
-                    }}
-                  />
-                ) : tab === "remix" ? (
-                  <RemixScreen s={s} likes={user.likes} />
-                ) : tab === "home" ? (
-                  <Home
-                    lang={lang}
-                    onLang={setLang}
-                    recents={user.recents}
-                    likes={user.likes}
-                  />
-                ) : tab === "search" ? (
-                  <SearchScreen />
-                ) : tab === "library" ? (
-                  <LibraryScreen
-                    likes={user.likes}
-                    recents={user.recents}
-                    queue={s.queue}
-                    upNext={otherDeck}
-                    onDequeue={(id) => engine.dequeue(id)}
-                    onClearQueue={() => engine.clearQueue()}
-                  />
-                ) : (
-                  <DJScreen s={s} />
-                )}
-              </div>
+              {overlay && (
+                <div
+                  className="screen-wrap"
+                  key={artistInfo ? `a:${artistInfo.name}` : `p:${playlist}`}
+                  style={{ "--sdir": sdir } as React.CSSProperties}
+                >
+                  {artistInfo ? (
+                    <ArtistScreen artist={artistInfo} onBack={closeOverlay} />
+                  ) : (
+                    playlistInfo && <PlaylistScreen playlist={playlistInfo} onBack={closeOverlay} />
+                  )}
+                </div>
+              )}
+              {/* Tabs stay mounted (hidden ones idle), so switching is instant. */}
+              {NAV.map(({ id }) => (
+                <Activity key={id} mode={id === shownTab && !overlay ? "visible" : "hidden"}>
+                  <div className="screen-wrap" style={{ "--sdir": sdir } as React.CSSProperties}>
+                    {id === "remix" ? (
+                      <RemixScreen likes={user.likes} />
+                    ) : id === "home" ? (
+                      <Home lang={lang} onLang={setLang} recents={user.recents} likes={user.likes} />
+                    ) : id === "free" ? (
+                      <FreeScreen />
+                    ) : id === "search" ? (
+                      <SearchScreen />
+                    ) : id === "library" ? (
+                      <LibraryScreen
+                        likes={user.likes}
+                        recents={user.recents}
+                        queue={s.queue}
+                        upNext={otherDeck}
+                        onDequeue={dequeue}
+                        onClearQueue={clearQueue}
+                      />
+                    ) : (
+                      <DJScreen />
+                    )}
+                  </div>
+                </Activity>
+              ))}
             </main>
 
-            {track && (
+            <FreeMini />
+            {track && !freeOn && (
               <div
-                className="mini"
+                className="mini tint"
+                style={tint}
                 onClick={() => setSheet(true)}
                 role="button"
                 aria-label="Open player"
               >
-                <SeekBar
-                  time={deck.time}
-                  duration={deck.duration}
-                  onSeek={onSeek}
-                  compact
-                />
+                <DeckSeek side={live} active={!sheet} compact />
                 <div className="mini-row">
                   <SwapArt
                     track={track}
                     dir={engine.lastDir}
                     stackClass="mini-stack"
+                    className={deck.playing ? "playing" : ""}
                   />
                   <div className="mini-text swap-text" key={`txt-${track.id}`}>
                     <b>{track.title}</b>
@@ -462,6 +474,7 @@ export default function MusicApp() {
 
             <PlayerSheet
               open={sheet}
+              hue={hue}
               deck={deck}
               deckLabel={live === 0 ? "A" : "B"}
               from={from}
@@ -474,7 +487,6 @@ export default function MusicApp() {
               onToggle={() => engine.toggle(live)}
               onNext={() => engine.next()}
               onPrev={() => engine.prev()}
-              onSeek={onSeek}
               onShuffle={() => engine.setShuffle(!s.shuffle)}
               onRepeat={() =>
                 engine.setRepeat(s.repeat === "one" ? "off" : "one")
@@ -493,29 +505,9 @@ export default function MusicApp() {
               }
             />
 
-            {(s.needsGesture || s.failed) && (
-              <div
-                className="gate"
-                onClick={() => !s.failed && engine.play(live)}
-              >
-                <div className="gate-card">
-                  {s.failed ? (
-                    <>
-                      <b>Can’t reach YouTube</b>
-                      <span>
-                        Songs stream from YouTube. Retrying automatically…
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      {track && <Art track={track} big />}
-                      <b>Tap to play</b>
-                      <span>
-                        {track ? `${track.title} · ${track.artist}` : "WUBZ"}
-                      </span>
-                    </>
-                  )}
-                </div>
+            {s.failed && !freeOn && (
+              <div className="notice" role="status">
+                Can’t reach YouTube. Retrying… BG Play songs still work.
               </div>
             )}
           </div>

@@ -2,7 +2,7 @@
 
 import { memo, useContext, useMemo, useState } from "react";
 import { formatTime, primaryArtist, type Track } from "../lib/catalog";
-import { getEngine, type DeckState } from "../lib/engine";
+import { getEngine, useEngine, type DeckState } from "../lib/engine";
 import {
   ChevronDownIcon,
   DJNavIcon,
@@ -15,9 +15,11 @@ import {
   ShuffleIcon,
 } from "./icons";
 import Lyrics from "./Lyrics";
-import { BeatCard, FxPads, SpeedControl, Visualizer } from "./RemixControls";
+import type { Hue } from "../lib/useArtColor";
+import { SpeedControl, Visualizer } from "./RemixControls";
+import { Scene } from "./Scene";
 import { ARTIST_BY_NAME } from "./screens";
-import { Art, LikesCtx, SwapArt, TrackRow, useActions } from "./ui";
+import { Flood, LikesCtx, SwapArt, TrackRow, useActions } from "./ui";
 
 type Pane = "none" | "next" | "lyrics" | "sound" | "related";
 
@@ -68,8 +70,27 @@ export function SeekBar({
   );
 }
 
+/** Seek bar that follows a deck's clock without re-rendering its parent. */
+export function DeckSeek({ side, active = true, compact }: { side: 0 | 1; active?: boolean; compact?: boolean }) {
+  const deck = useEngine(active).decks[side];
+  return (
+    <SeekBar
+      time={deck.time}
+      duration={deck.duration}
+      onSeek={(t) => getEngine().seek(side, t)}
+      compact={compact}
+    />
+  );
+}
+
+function DeckLyrics({ side, active, label }: { side: 0 | 1; active: boolean; label: string }) {
+  const deck = useEngine(active).decks[side];
+  return <Lyrics track={deck.track} time={deck.time} videoDuration={deck.duration} deckLabel={label} playing={deck.playing} rate={deck.rate} />;
+}
+
 type Props = {
   open: boolean;
+  hue: Hue;
   deck: DeckState;
   deckLabel: string;
   from: string;
@@ -82,7 +103,6 @@ type Props = {
   onToggle: () => void;
   onNext: () => void;
   onPrev: () => void;
-  onSeek: (t: number) => void;
   onShuffle: () => void;
   onRepeat: () => void;
   onAutomix: () => void;
@@ -114,14 +134,18 @@ function PlayerSheet(p: Props) {
 
   return (
     <div
-      className={`sheet ${p.open ? "open" : ""} ${pane !== "none" ? "pane-open" : ""}`}
+      className={`sheet tint ${p.open ? "open" : ""} ${pane !== "none" ? "pane-open" : ""}`}
+      style={
+        {
+          "--h": p.hue.h,
+          "--s": `${p.hue.s}%`,
+          "--dir": getEngine().lastDir,
+        } as React.CSSProperties
+      }
       aria-hidden={!p.open}
     >
-      <div className="sheet-bg">
-        <div className="swap-bg" key={track.id}>
-          <Art track={track} big />
-        </div>
-      </div>
+      <Flood h={p.hue.h} s={p.hue.s} />
+      {p.open && <Scene track={track} className={`soft ${deck.playing ? "" : "still"}`} />}
 
       <header className="sheet-top">
         <button
@@ -133,7 +157,7 @@ function PlayerSheet(p: Props) {
           <ChevronDownIcon />
         </button>
         <div className="sheet-from swap-text" key={p.from}>
-          <small>PLAYING FROM</small>
+          <small>Playing from</small>
           <b>{p.from}</b>
         </div>
         <button
@@ -151,7 +175,7 @@ function PlayerSheet(p: Props) {
           <div className="art-stage">
             <SwapArt
               track={track}
-              big
+              record
               dir={getEngine().lastDir}
               stackClass="swap-art"
               className={deck.playing ? "playing" : ""}
@@ -179,11 +203,7 @@ function PlayerSheet(p: Props) {
             </button>
           </div>
 
-          <SeekBar
-            time={deck.time}
-            duration={deck.duration}
-            onSeek={p.onSeek}
-          />
+          <DeckSeek side={p.deckSide} active={p.open} />
 
           <div className="transport">
             <button
@@ -205,7 +225,7 @@ function PlayerSheet(p: Props) {
             </button>
             <button
               type="button"
-              className={`fab ${deck.buffering ? "loading" : ""}`}
+              className={`fab ${deck.playing ? "on" : ""} ${deck.buffering ? "loading" : ""}`}
               aria-label={deck.playing ? "Pause" : "Play"}
               onClick={p.onToggle}
             >
@@ -248,12 +268,7 @@ function PlayerSheet(p: Props) {
         <div className="pane">
           <div className="pane-swap" key={shown}>
             {shown === "lyrics" && (
-              <Lyrics
-                track={track}
-                time={deck.time}
-                videoDuration={deck.duration}
-                deckLabel={p.deckLabel}
-              />
+              <DeckLyrics side={p.deckSide} active={p.open} label={p.deckLabel} />
             )}
             {shown === "next" && (
               <div className="pane-list">
@@ -276,10 +291,8 @@ function PlayerSheet(p: Props) {
               <div className="pane-list sound-pane">
                 <Visualizer playing={deck.playing} bars={28} />
                 <p className="sound-note">
-                  Songs stream from YouTube&apos;s protected player, so their
-                  own audio can&apos;t be EQ&apos;d by any website. Everything
-                  below is added live on top: change the speed, drop FX, or
-                  layer a beat with its own bass and treble.
+                  Songs play through YouTube, so a website can change their speed
+                  but not their bass or treble.
                 </p>
                 <SpeedControl deck={p.deckSide} rate={deck.rate} />
                 <div className="sound-row">
@@ -293,8 +306,6 @@ function PlayerSheet(p: Props) {
                       : "⚡ Auto Remix everything"}
                   </button>
                 </div>
-                <FxPads compact />
-                <BeatCard />
               </div>
             )}
             {shown === "related" && (

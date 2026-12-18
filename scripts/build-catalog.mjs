@@ -260,11 +260,13 @@ const results = await pool(jobs, 8, async ([song, lang]) => {
 });
 
 const seen = new Set();
+const kept = new Set([...previous.values()].map((t) => t.id));
 const catalog = [];
 const missing = [];
 results.forEach((r, i) => {
   if (!r) return missing.push(jobs[i][0].slice(0, 2).join(" — "));
-  if (seen.has(r.id) || seen.has(r.videoIds[0])) return;
+  // Two songs may share a video only if both were already in the catalog.
+  if (seen.has(r.id) || (seen.has(r.videoIds[0]) && !kept.has(r.id))) return;
   seen.add(r.id);
   seen.add(r.videoIds[0]);
   catalog.push(r);

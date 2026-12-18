@@ -1,10 +1,13 @@
 "use client";
 
-import { memo, useMemo, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { CATALOG, PLAYLISTS, REMIXES, TRACK_BY_ID, thumb, type Track } from "../lib/catalog";
-import { getEngine, type EngineState } from "../lib/engine";
-import { beatStore } from "../lib/sfx";
-import { BeatCard, FxPads, Visualizer } from "./RemixControls";
+import { getEngine, useEngine, type Side } from "../lib/engine";
+import { fetchLyrics, lyricShift, type LyricsData } from "../lib/lyrics";
+import { useActiveLine } from "../lib/useActiveLine";
+import { useArtColor } from "../lib/useArtColor";
+import { Seg } from "./RemixControls";
+import { Scene } from "./Scene";
 import { SectionHead, TrackCard } from "./ui";
 
 type Source = { id: string; label: string; tracks: Track[] };
@@ -27,53 +30,88 @@ function useSources(likes: string[]): Source[] {
 
 const SEGMENTS = [30, 45, 60];
 
-// Deterministic "random" so the party layout is stable between renders.
-const rnd = (i: number, salt: number) => {
-  const x = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453;
-  return x - Math.floor(x);
-};
-const PARTY_COLORS = ["#ff1fa9", "#00e5ff", "#76ff03", "#ffea00", "#ff6d00", "#b388ff"];
-const CONFETTI = Array.from({ length: 46 }, (_, i) => ({
-  x: rnd(i, 1) * 100,
-  delay: rnd(i, 2) * 0.5,
-  dur: 1.6 + rnd(i, 3) * 1.6,
-  spin: (rnd(i, 4) - 0.5) * 1440,
-  drift: (rnd(i, 5) - 0.5) * 160,
-  color: PARTY_COLORS[i % PARTY_COLORS.length],
-  w: 6 + rnd(i, 6) * 6,
-  round: i % 4 === 0,
-}));
-const HANDS = Array.from({ length: 18 }, (_, i) => ({
-  x: (i / 17) * 100 + (rnd(i, 7) - 0.5) * 4,
-  h: 70 + rnd(i, 8) * 60,
-  delay: rnd(i, 9) * 0.4,
-  tilt: (rnd(i, 10) - 0.5) * 24,
-}));
-const BALL_SPOTS = Array.from({ length: 14 }, (_, i) => ({
-  x: rnd(i, 11) * 100,
-  y: rnd(i, 12) * 70,
-  color: PARTY_COLORS[i % PARTY_COLORS.length],
-  delay: rnd(i, 13) * -6,
-}));
-
-function RemixScreen({ s, likes }: { s: EngineState; likes: string[] }) {
+/** Time left until the next song drops, and how far through this one we are. */
+function useDrop() {
   const engine = getEngine();
+  const s = useEngine(true);
+  const r = s.remix;
+  const live = engine.live();
+  const end = r.ends[live];
+  const left = r.on && end != null ? Math.min(r.segLen, Math.max(0, end - s.decks[live].time)) : null;
+  return { left, done: left != null ? 1 - left / r.segLen : 0 };
+}
+
+/** The line being sung, one word at a time, each slamming in on its turn. */
+function Kinetic({ side, track }: { side: Side; track: Track }) {
+  const deck = useEngine(true).decks[side];
+  const [got, setGot] = useState<{ id: string; data: LyricsData | null } | null>(null);
+  useEffect(() => {
+    let on = true;
+    void fetchLyrics(track).then((data) => on && setGot({ id: track.id, data }));
+    return () => {
+      on = false;
+    };
+  }, [track]);
+  const data = got?.id === track.id ? got.data : null;
+  const lines = data?.lines;
+  const offset = lyricShift(track, data, deck.duration);
+  const i = useActiveLine(lines, deck.time, offset, deck.playing, deck.rate);
+  const line = lines?.[i];
+  const sung = line && line.text !== "♪" ? line.text : null;
+  const words = (sung ?? track.title).split(/\s+/).slice(0, 12);
+  // Spread the words over the time the line is really sung.
+  const room = sung ? Math.min(0.42 * words.length, ((lines?.[i + 1]?.time ?? line!.time + 3) - line!.time) * 0.7) : 0.4;
+  const size = words.join(" ").length;
+  return (
+    <>
+      <i className="kick" key={`k-${track.id}-${i}`} />
+      <p
+        className={`kinetic ${size > 34 ? "small" : size > 16 ? "mid" : ""}`}
+        key={`${track.id}-${sung ? i : "title"}`}
+      >
+        {words.map((w, k) => (
+          <span key={k} style={{ animationDelay: `${((room * k) / words.length).toFixed(2)}s` }}>
+            {w}
+          </span>
+        ))}
+      </p>
+    </>
+  );
+}
+
+function Countdown() {
+  const { left } = useDrop();
+  const n = left != null ? Math.ceil(left) : null;
+  return (
+    <div className={`count ${n != null && n <= 5 ? "hot" : ""}`}>
+      <small>Drop in</small>
+      <b key={n != null && n <= 5 ? n : "n"}>{n ?? "–"}</b>
+    </div>
+  );
+}
+
+function DropBar() {
+  const { done } = useDrop();
+  return (
+    <div className="drop-bar" aria-hidden="true">
+      <i style={{ transform: `scaleX(${done})` }} />
+    </div>
+  );
+}
+
+function RemixScreen({ likes }: { likes: string[] }) {
+  const engine = getEngine();
+  const s = useEngine();
   const sources = useSources(likes);
   const [src, setSrc] = useState("all");
   const source = sources.find((x) => x.id === src) ?? sources[0];
   const r = s.remix;
+  const deck = s.decks[engine.live()];
   const live = engine.live();
-  const deck = s.decks[live];
-  const playing = deck.playing;
-  const end = r.ends[live];
-  const left = r.on && end != null ? Math.min(r.segLen, Math.max(0, end - deck.time)) : null;
-  const pct = left != null ? 1 - Math.min(1, left / r.segLen) : 0;
-  const C = 2 * Math.PI * 118;
-  const beat = useSyncExternalStore(beatStore.subscribe, beatStore.get, beatStore.server);
-  // Beat-synced visuals follow the beat layer; otherwise a steady 120 BPM.
-  const beatMs = Math.round(60000 / (beat.on ? beat.bpm : 120));
-  const pulse = beat.on ? beat.beat % 2 : -1;
-  const downbeat = beat.on && beat.beat % 4 === 0;
+  const track = r.on ? deck.track : null;
+  const hue = useArtColor(track ? thumb(track) : null);
+  const other = live === 0 ? 1 : 0;
+  const next = r.on && r.ends[other] != null ? s.decks[other].track : null;
 
   const remixRails = useMemo(
     () =>
@@ -88,169 +126,88 @@ function RemixScreen({ s, likes }: { s: EngineState; likes: string[] }) {
   );
 
   return (
-    <div
-      className={`screen remix ${r.on ? "live" : ""} ${playing ? "playing" : ""} ${beat.on ? "beat-on" : ""}`}
-      data-pulse={pulse}
-      data-drop={r.count % 2}
-      style={{ "--beat": `${beatMs}ms` } as React.CSSProperties}
-    >
-      <div className="club" aria-hidden="true">
-        <div className="wash" />
-        <div className="spots">
-          <i />
-          <i />
-          <i />
-        </div>
-        <div className="disco">
-          <div className="disco-string" />
-          <div className="disco-ball" />
-        </div>
-        <div className="ball-spots">
-          {BALL_SPOTS.map((b, i) => (
-            <i
-              key={i}
-              style={{ left: `${b.x}%`, top: `${b.y}%`, background: b.color, animationDelay: `${b.delay}s` } as React.CSSProperties}
-            />
-          ))}
-        </div>
-        <div className="lasers">
-          {Array.from({ length: 9 }, (_, i) => (
-            <i key={i} style={{ "--i": i } as React.CSSProperties} />
-          ))}
-        </div>
-        <div className="haze" />
-        <div key={r.flash} className="strobe" />
-        {downbeat && <div key={`kick-${beat.beat}`} className="kick-flash" />}
-        {r.on && r.count > 1 && (
-          <div key={`cf-${r.flash}`} className="confetti">
-            {CONFETTI.map((c, i) => (
-              <i
-                key={i}
-                style={
-                  {
-                    left: `${c.x}%`,
-                    width: c.w,
-                    height: c.round ? c.w : c.w * 1.8,
-                    borderRadius: c.round ? "50%" : 2,
-                    background: c.color,
-                    animationDelay: `${c.delay}s`,
-                    animationDuration: `${c.dur}s`,
-                    "--spin": `${c.spin}deg`,
-                    "--drift": `${c.drift}px`,
-                  } as React.CSSProperties
-                }
-              />
-            ))}
-          </div>
-        )}
-        <div className="crowd">
-          {HANDS.map((h, i) => (
-            <i
-              key={i}
-              style={{ left: `${h.x}%`, height: h.h, animationDelay: `${h.delay}s`, "--tilt": `${h.tilt}deg` } as React.CSSProperties}
-            />
-          ))}
-        </div>
-      </div>
-
-      <div className="remix-hero">
-        <div className="remix-title">
-          <span className="remix-kicker">{r.on ? `● LIVE · ${r.source}` : "DJ REMIX"}</span>
-          <h1 data-text={r.on ? "PARTY MODE" : "Auto Remix"}>{r.on ? "PARTY MODE" : "Auto Remix"}</h1>
-          <p>
-            {r.on
-              ? `Track #${r.count} · one non-stop beat${beat.on ? ` at ${beat.bpm} BPM` : ""} · every song drops on the one`
-              : "The hook of every song back to back, riding one non-stop beat. Each song drops right on the downbeat, with risers, booms and air horns."}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          className={`big-remix ${r.on ? "on" : ""}`}
-          onClick={() => (r.on ? engine.stopRemix() : void engine.startRemix(source.tracks, source.label))}
-          aria-label={r.on ? "Stop Auto Remix" : "Start Auto Remix"}
-        >
-          <svg viewBox="0 0 260 260" className="remix-ring">
-            <circle cx="130" cy="130" r="118" className="ring-bg" />
-            {r.on && <circle cx="130" cy="130" r="118" className="ring-fg" strokeDasharray={C} strokeDashoffset={C * (1 - pct)} />}
-          </svg>
-          <span className="big-core">
-            {r.on && deck.track ? (
-              <>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={thumb(deck.track, "hq")} alt="" className={playing ? "spin" : ""} />
-                <span className="core-text">
-                  <b>{left != null ? Math.ceil(left) : "–"}</b>
-                  <small>DROP IN</small>
-                </span>
-              </>
-            ) : (
-              <span className="core-text">
-                <b>▶</b>
-                <small>AUTO REMIX</small>
-              </span>
-            )}
-          </span>
+    <div className="screen remix">
+      <header className="mix-head">
+        <h1>What are we mixing?</h1>
+        <p>Every song drops straight into its hook.</p>
+        <button type="button" className="mix-start" onClick={() => void engine.startRemix(source.tracks, source.label)}>
+          Start the party <span aria-hidden="true">→</span>
         </button>
+      </header>
 
-        {r.on && deck.track && (
-          <div className="remix-now">
-            <b>{deck.track.title}</b>
-            <span>{deck.track.artist}</span>
-            <button type="button" className="pill" onClick={() => engine.next()}>
-              Drop next now
-            </button>
-          </div>
-        )}
-
-        <Visualizer playing={playing} bars={40} />
+      <div className="blocks">
+        {sources.map((x, i) => (
+          <button
+            key={x.id}
+            type="button"
+            className={`block ${source.id === x.id ? "on" : ""}`}
+            style={{ animationDelay: `${i * 45}ms` }}
+            aria-pressed={source.id === x.id}
+            onClick={() => setSrc(x.id)}
+          >
+            <b>{x.label}</b>
+            <span>{x.tracks.length} songs</span>
+          </button>
+        ))}
       </div>
 
       <div className="remix-opts">
         <div className="opt">
-          <span>Mix from</span>
-          <div className="chips">
-            {sources.map((x) => (
-              <button key={x.id} type="button" className={`chip ${src === x.id ? "on" : ""}`} onClick={() => setSrc(x.id)}>
-                {x.label} <small>{x.tracks.length}</small>
-              </button>
-            ))}
-          </div>
+          <span>Each song plays</span>
+          <Seg
+            options={SEGMENTS.map((n) => ({ id: n, label: `${n}s` }))}
+            value={r.segLen}
+            onChange={(n) => engine.setRemixOptions({ segLen: n })}
+          />
         </div>
-        <div className="opt-row">
-          <div className="opt">
-            <span>Each song plays</span>
-            <div className="seg">
-              {SEGMENTS.map((n) => (
-                <button key={n} type="button" className={r.segLen === n ? "on" : ""} onClick={() => engine.setRemixOptions({ segLen: n })}>
-                  {n}s
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="opt">
-            <span>Transition FX</span>
-            <button
-              type="button"
-              className={`switch ${r.fx ? "on" : ""}`}
-              role="switch"
-              aria-checked={r.fx}
-              onClick={() => engine.setRemixOptions({ fx: !r.fx })}
-            >
-              <i />
-            </button>
-          </div>
+        <div className="opt">
+          <span>Drop sounds</span>
+          <button
+            type="button"
+            className={`switch ${r.fx ? "on" : ""}`}
+            role="switch"
+            aria-checked={r.fx}
+            aria-label="Drop sounds"
+            onClick={() => engine.setRemixOptions({ fx: !r.fx })}
+          >
+            <i />
+          </button>
         </div>
       </div>
 
-      <section className="section">
-        <SectionHead title="FX pads" sub="Hit them over any song · keys Q W E R T" />
-        <FxPads />
-      </section>
-
-      <section className="section">
-        <BeatCard />
-      </section>
+      {track && (
+        <section className={`party ${deck.playing ? "" : "held"}`} style={{ "--h": hue.h } as React.CSSProperties}>
+          <Scene track={track} n={r.count} />
+          <div className="party-top">
+            <span className="party-n">Song {r.count}</span>
+            <Countdown />
+          </div>
+          <Kinetic side={live} track={track} />
+          <div className="party-foot">
+            <div className="party-title" key={track.id}>
+              <b>{track.title}</b>
+              <span>{track.artist}</span>
+            </div>
+            <DropBar />
+            <div className="party-actions">
+              <button type="button" className="mix-start" onClick={() => engine.next()}>
+                Drop it
+              </button>
+              <button type="button" className="party-stop" onClick={() => engine.stopRemix()}>
+                Stop
+              </button>
+              {next && <span className="party-next">Next: {next.title}</span>}
+            </div>
+          </div>
+          {r.count > 1 && (
+            <div className="wipe" key={r.flash} aria-hidden="true">
+              {[0, 1, 2, 3, 4].map((k) => (
+                <i key={k} style={{ animationDelay: `${k * 45}ms` }} />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {remixRails.map((rail) => (
         <section className="section" key={rail.l}>
