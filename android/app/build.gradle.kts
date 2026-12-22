@@ -6,8 +6,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// The permanent signing key stays outside the project, see docs/DEPLOY.md.
-val keyFolder = File(System.getenv("WUBZ_KEY_DIR") ?: "${System.getProperty("user.home")}/WUBZ-signing-key")
+// The permanent signing key stays outside the project.
+val keyFolder = File(providers.gradleProperty("wubzKeyDir").orNull ?: System.getenv("WUBZ_KEY_DIR") ?: "no-key")
 val key = File(keyFolder, "key.properties").takeIf { it.exists() }?.let { file -> Properties().apply { file.inputStream().use(::load) } }
 
 android {
