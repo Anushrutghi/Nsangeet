@@ -12,6 +12,7 @@ import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 object YouTube {
     val client: OkHttpClient = OkHttpClient.Builder()
@@ -35,6 +36,28 @@ object YouTube {
             ?: throw IOException("No audio in $videoId")
         return best.content
     }
+
+    /** Songs on YouTube Music. Blocks: call it off the main thread. */
+    fun search(query: String): List<Song> {
+        val search = ServiceList.YouTube.getSearchExtractor(query, listOf("music_songs"), "")
+        search.fetchPage()
+        return search.initialPage.items.filterIsInstance<StreamInfoItem>().mapNotNull { item ->
+            val id = VIDEO_ID.find(item.url)?.groupValues?.get(1) ?: return@mapNotNull null
+            Song(
+                id = "yt-$id",
+                title = item.name,
+                artist = item.uploaderName.orEmpty(),
+                lang = "",
+                videoIds = listOf(id),
+                duration = item.duration.toInt().coerceAtLeast(0),
+                // The address says which size to send.
+                art = item.thumbnails.lastOrNull()?.url?.replace(COVER_SIZE, "=w544-h544"),
+            )
+        }.distinctBy { it.id }
+    }
+
+    private val VIDEO_ID = Regex("""[?&]v=([\w-]{11})""")
+    private val COVER_SIZE = Regex("""=w\d+-h\d+""")
 }
 
 private class HttpDownloader(private val client: OkHttpClient) : Downloader() {
