@@ -1,0 +1,94 @@
+package app.wubz.player
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.math.sqrt
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SoundTest {
+    private val rate = 44100
+
+    private fun tone(hz: Double, volume: Double = 0.2, seconds: Double = 2.0) =
+        ShortArray((rate * seconds).toInt() * 2) { (sin(2 * PI * hz * (it / 2) / rate) * volume * 32767).toInt().toShort() }
+
+    private fun loudness(pcm: ShortArray, from: Int = pcm.size / 2, step: Int = 1, offset: Int = 0): Double {
+        val part = (from + offset until pcm.size step step).map { pcm[it] / 32768.0 }
+        return sqrt(part.sumOf { it * it } / part.size)
+    }
+
+    private fun shaped(pcm: ShortArray, fx: Fx) = pcm.copyOf().also { SoundShaper(rate, 2).apply { set(fx) }.run(it) }
+
+    @Test
+    fun neutralChangesNothing() = tone(440.0).let { assertArrayEquals(it, shaped(it, Fx())) }
+
+    @Test
+    fun bassLiftsLowNotesOnly() {
+        val fx = Fx(bass = 9f)
+        val low = loudness(shaped(tone(50.0), fx)) / loudness(tone(50.0))
+        val high = loudness(shaped(tone(3000.0), fx)) / loudness(tone(3000.0))
+        assertTrue("low $low high $high", low / high > 2.3 && low > 1.2)
+    }
+
+    @Test
+    fun equalizerChangesItsOwnBand() {
+        val fx = Fx(eq = listOf(0f, 0f, -12f, 0f, 0f))
+        assertEquals(0.25, loudness(shaped(tone(910.0), fx)) / loudness(tone(910.0)), 0.03)
+        assertEquals(1.0, loudness(shaped(tone(60.0), fx)) / loudness(tone(60.0)), 0.05)
+    }
+
+    @Test
+    fun boostsNeverClip() {
+        val out = shaped(tone(60.0, 0.98), Fx(bass = 12f, eq = List(5) { 12f }, reverb = 1f, spin = 1f))
+        assertTrue(out.maxOf { abs(it.toInt()) } <= 32767 * 0.975)
+    }
+
+    @Test
+    fun reverbRingsOnAndDiesAway() {
+        val pcm = tone(440.0, 0.5, 0.5) + ShortArray(rate * 2 * 6)
+        val out = shaped(pcm, Fx(reverb = 0.8f))
+        assertTrue(loudness(out.copyOfRange(rate + 2000, rate + 12000), 0) > 0.005)
+        assertTrue(loudness(out.copyOfRange(out.size - rate, out.size), 0) < 0.001)
+    }
+
+    @Test
+    fun spinMovesFromEarToEar() {
+        val out = shaped(tone(440.0, 0.3, 10.0), Fx(spin = 1f))
+        fun ear(second: Double, ch: Int) = loudness(out.copyOfRange((second * rate).toInt() * 2, ((second + 0.5) * rate).toInt() * 2), 0, 2, ch)
+        assertTrue(ear(2.3, 1) > ear(2.3, 0) * 1.8)
+        assertTrue(ear(7.3, 0) > ear(7.3, 1) * 1.8)
+    }
+
+    @Test
+    fun evenVolumeBringsSongsCloser() {
+        val fx = Fx(even = true)
+        val quiet = loudness(shaped(tone(440.0, 0.08, 14.0), fx), rate * 24)
+        val loud = loudness(shaped(tone(440.0, 0.9, 14.0), fx), rate * 24)
+        assertTrue("$quiet $loud", loud / quiet < 3.5)
+    }
+
+    @Test
+    fun barsFollowTheirPitch() {
+        fun bars(hz: Double): FloatArray {
+            var last = FloatArray(0)
+            Levels(rate, 2) { last = it }.read(tone(hz, 0.4))
+            return last
+        }
+        val bass = bars(60.0)
+        val treble = bars(6000.0)
+        assertTrue(bass[0] > bass[5] && treble[5] > treble[0])
+    }
+
+    @Test
+    fun remixStartsAtTheChorusAndEndsOnALine() {
+        val lines = List(30) { LyricLine(10.0 + it * 6, if (it % 8 == 4) "this is the chorus" else "line number $it here") }
+        val song = Song("a", "t", "a", "en", listOf("v"), 200, sync = "exact")
+        assertEquals(Hook(34.0, 64.0), findHook(song, Lyrics(lines, "", null), 30))
+        assertEquals(guessHook(song, 30), findHook(song, null, 30))
+        assertEquals(Hook(70.0, 100.0), guessHook(song, 30))
+        assertTrue(guessHook(song.copy(duration = 40), 60).let { it.start < it.end && it.end <= 40 })
+    }
+}

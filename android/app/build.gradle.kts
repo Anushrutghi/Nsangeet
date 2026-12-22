@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "app.wubz.player"
-    compileSdk = 37
+    compileSdkVersion("android-37.0")
     defaultConfig {
         applicationId = "app.wubz.player"
         minSdk = 26
@@ -31,6 +31,10 @@ android {
     }
     // The song list is shared with the website.
     sourceSets["main"].assets.srcDir("../../app/data")
+    testOptions.unitTests {
+        isIncludeAndroidResources = true // screens are opened in tests
+        all { it.systemProperty("robolectric.pixelCopyRenderMode", "hardware") }
+    }
     lint {
         // AGP 8.10 lint can't follow classes compiled by Kotlin 2.4 and flags every Activity.
         disable += "Instantiatable"
@@ -51,12 +55,17 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("dev.chrisbanes.haze:haze:1.7.1") // frosted glass
     implementation("io.coil-kt.coil3:coil-compose:3.0.4")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16")
+    testImplementation(platform("androidx.compose:compose-bom:2026.03.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("org.json:json:20240303")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

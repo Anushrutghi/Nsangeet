@@ -2,35 +2,45 @@ package app.wubz.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import java.net.ConnectException
-import java.net.SocketException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 private const val SONG = "song"
 
-fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
+fun Song.toMediaItem(part: Hook? = null): MediaItem = MediaItem.Builder()
     .setMediaId(videoIds.joinToString(","))
     .setMediaMetadata(
         MediaMetadata.Builder()
@@ -40,29 +50,123 @@ fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
             .setExtras(Bundle().apply { putString(SONG, toJson().toString()) })
             .build(),
     )
+    .apply {
+        if (part != null) {
+            setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs((part.start * 1000).toLong())
+                    .setEndPositionMs((part.end * 1000).toLong())
+                    .build(),
+            )
+        }
+    }
     .build()
 
 fun MediaItem.toSong(): Song? = mediaMetadata.extras?.getString(SONG)?.let { Song.fromJson(JSONObject(it)) }
+
+/** Where in the song this item starts, in seconds: not 0 for the parts that Remix plays. */
+val MediaItem.startsAt get() = clippingConfiguration.startPositionMs / 1000.0
+
+/** A Remix party in progress. */
+data class Party(val from: String, val count: Int)
+
+/** Parts of the player that Android's media controls don't cover. The app and its service share one process. */
+object Extras {
+    val party = MutableStateFlow<Party?>(null)
+
+    /** When the sleep timer ends, on [SystemClock.elapsedRealtime]'s clock. */
+    val sleepAt = MutableStateFlow<Long?>(null)
+
+    /** Id of the chosen speaker; null lets the phone decide. Speakers come and go, so it isn't saved. */
+    val speaker = MutableStateFlow<Int?>(null)
+
+    val levels: StateFlow<FloatArray> get() = _levels
+    internal val _levels = MutableStateFlow(FloatArray(Levels.BARS))
+
+    internal var service: PlaybackService? = null
+
+    fun startParty(songs: List<Song>, from: String) = service?.startParty(songs, from)
+    fun stopParty() = service?.stopParty()
+
+    /** For when other songs are about to replace the party's. */
+    fun dropParty() {
+        party.value = null
+        service?.forgetHooks()
+    }
+}
 
 /** Owns the player, so music carries on when the app is minimized or the phone is locked. */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private lateinit var player: ExoPlayer
+    private lateinit var fader: Crossfader
     private lateinit var store: Store
-    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var settings: Settings
+    private lateinit var cache: SongCache
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val lyrics = LyricsClient(YouTube.client)
+    private val shapers = mutableListOf<FxProcessor>()
+    private var drops: DropSounds? = null
+    private var ticking: Job? = null
+    private var hooks: Job? = null
+    private var similar: Job? = null
     private var failures = 0
 
     override fun onCreate() {
         super.onCreate()
         store = Store.get(this)
-        val source = SongSource(YouTube.client) { YouTube.audioUrl(it) }
-        player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(
-                DefaultMediaSourceFactory(SongDataSource.Factory(source))
-                    // Keep trying through a switch from Wi-Fi to mobile data.
-                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6)),
-            )
+        settings = Settings.get(this)
+        cache = SongCache.get(this)
+        player = newPlayer(main = true)
+        fader = Crossfader(
+            player, { newPlayer(main = false) },
+            seconds = { if (Extras.party.value != null) PARTY_BLEND else settings.crossfade.toDouble() },
+            master = ::sleepVolume,
+            onBlend = { if (Extras.party.value != null && settings.dropSounds) boomSoon() },
+        )
+        player.repeatMode = Player.REPEAT_MODE_ALL
+        val saved = store.queue()
+        if (saved.isNotEmpty()) {
+            player.setMediaItems(saved.map { playable(it.toMediaItem()) }, store.index().coerceIn(saved.indices), store.position())
+        }
+        applySettings()
+        settings.onChange = ::applySettings
+        player.addListener(Events())
+        val openApp = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        session = MediaSession.Builder(this, player)
+            .setSessionActivity(openApp)
+            .setCallback(AddSongs)
+            .build()
+        Extras.service = this
+        scope.launch { Extras.speaker.collect { id -> onBoth { it.setPreferredAudioDevice(speaker(id)) } } }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+
+    override fun onDestroy() {
+        Extras.service = null
+        Extras.party.value = null
+        Extras.sleepAt.value = null
+        settings.onChange = null
+        savePlace()
+        scope.cancel()
+        session?.release()
+        session = null
+        fader.release()
+        player.release()
+        drops?.release()
+        super.onDestroy()
+    }
+
+    private fun newPlayer(main: Boolean): ExoPlayer {
+        val shaper = FxProcessor(if (main) { l -> Extras._levels.value = l } else null)
+        shapers += shaper
+        shaper.fx = settings.fx
+        return ExoPlayer.Builder(this, FxRenderers(this, shaper))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cache.factory).setLoadErrorHandlingPolicy(Retries))
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     // Load most of a song ahead, so a weak signal doesn't interrupt it.
@@ -74,69 +178,180 @@ class PlaybackService : MediaSessionService() {
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .build(),
-                true, // pause for calls and other apps
+                main, // the main player pauses for calls and other apps, and the other follows it
             )
-            .setHandleAudioBecomingNoisy(true) // pause when headphones are unplugged
             .setWakeMode(C.WAKE_MODE_NETWORK) // keep CPU and Wi-Fi awake while locked
             .build()
-        player.repeatMode = Player.REPEAT_MODE_ALL
-        val saved = store.queue()
-        if (saved.isNotEmpty()) {
-            player.setMediaItems(saved.map { playable(it.toMediaItem()) }, store.index().coerceIn(saved.indices), store.position())
-        }
-        player.addListener(Events())
-        val openApp = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
-        )
-        session = MediaSession.Builder(this, player)
-            .setSessionActivity(openApp)
-            .setCallback(AddSongs)
-            .build()
+            .also { it.setPreferredAudioDevice(speaker(Extras.speaker.value)) }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
-
-    override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
-        savePlace()
-        session?.release()
-        session = null
-        player.release()
-        super.onDestroy()
+    private fun onBoth(change: (ExoPlayer) -> Unit) {
+        change(player)
+        fader.follow(change)
     }
 
-    private fun savePlace() = store.savePlace(player.currentMediaItemIndex, player.currentPosition)
-
-    private val savePlaceOften = object : Runnable {
-        override fun run() {
-            savePlace()
-            if (player.isPlaying) handler.postDelayed(this, 10_000)
+    private fun applySettings() {
+        shapers.forEach { it.fx = settings.fx }
+        val sound = PlaybackParameters(settings.speed, settings.pitch)
+        onBoth {
+            if (it.playbackParameters != sound) it.playbackParameters = sound
+            it.skipSilenceEnabled = settings.skipSilence
         }
+        player.setHandleAudioBecomingNoisy(settings.pauseOnUnplug)
+    }
+
+    private fun speaker(id: Int?): AudioDeviceInfo? = id?.let {
+        getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_OUTPUTS).find { d -> d.id == id }
+    }
+
+    // ---------- while playing ----------
+
+    private fun savePlace() {
+        // A party plays parts of songs, so its place means nothing later.
+        if (Extras.party.value == null) store.savePlace(player.currentMediaItemIndex, player.currentPosition)
+    }
+
+    private suspend fun tick() {
+        var n = 0
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            fader.tick(now)
+            if (Extras.sleepAt.value?.let { now >= it } == true) {
+                Extras.sleepAt.value = null
+                player.pause()
+            }
+            if (n++ % 200 == 0) savePlace()
+            delay(50)
+        }
+    }
+
+    /** The last half minute before the sleep timer ends gets quieter. */
+    private fun sleepVolume(): Float {
+        val at = Extras.sleepAt.value ?: return 1f
+        return ((at - SystemClock.elapsedRealtime()) / 30_000f).coerceIn(0f, 1f)
     }
 
     private inner class Events : Player.Listener {
         override fun onEvents(p: Player, events: Player.Events) {
-            if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
+            if (events.contains(Player.EVENT_TIMELINE_CHANGED) && Extras.party.value == null) {
                 store.saveQueue(List(p.mediaItemCount) { p.getMediaItemAt(it).toSong() }.filterNotNull())
             }
+            if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) fader.setPlaying(p.playWhenReady)
             if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
-                handler.removeCallbacks(savePlaceOften)
-                savePlaceOften.run()
                 if (p.isPlaying) {
                     failures = 0
+                    if (ticking?.isActive != true) ticking = scope.launch { tick() }
                     p.currentMediaItem?.toSong()?.let(store::addRecent)
+                } else if (!p.playWhenReady) {
+                    ticking?.cancel()
+                    savePlace()
                 }
             }
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                Extras.party.value?.let { Extras.party.value = it.copy(count = it.count + 1) }
+                findHooksAhead()
+                addSimilarAtTheEnd()
+            }
+        }
+
+        override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+            // Picking a song or seeking ends a blend; the blend's own move to the next song doesn't.
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && fader.blendMoved().not()) fader.cancel()
         }
 
         /** A song that can't be played is skipped; being offline is not the song's fault. */
         override fun onPlayerError(error: PlaybackException) {
-            val offline = generateSequence<Throwable>(error) { it.cause }.any {
-                it is UnknownHostException || it is ConnectException || it is SocketTimeoutException || it is SocketException
-            }
-            if (offline || !player.playWhenReady || !player.hasNextMediaItem() || ++failures > 3) return
+            fader.cancel()
+            if (error.isOffline() || !player.playWhenReady || !player.hasNextMediaItem() || ++failures > 3) return
             player.seekToNextMediaItem()
             player.prepare()
+        }
+    }
+
+    /** When the last song of the queue starts, line up more like it. */
+    private fun addSimilarAtTheEnd() {
+        if (!settings.keepGoing || Extras.party.value != null || player.repeatMode == Player.REPEAT_MODE_ONE) return
+        if (player.currentMediaItemIndex < player.mediaItemCount - 1) return
+        val song = player.currentMediaItem?.toSong() ?: return
+        similar?.cancel()
+        similar = scope.launch {
+            val more = runCatching { runInterruptible(Dispatchers.IO) { YouTube.similar(song) } }.getOrNull() ?: return@launch
+            if (player.currentMediaItem?.toSong()?.id != song.id) return@launch
+            val have = List(player.mediaItemCount) { player.getMediaItemAt(it).toSong()?.let(::songKey) }.toSet()
+            player.addMediaItems(more.filter { songKey(it) !in have }.take(20).map { playable(it.toMediaItem()) })
+        }
+    }
+
+    // ---------- Remix ----------
+
+    fun startParty(songs: List<Song>, from: String) {
+        if (songs.isEmpty()) return
+        fader.cancel()
+        val length = settings.remixSeconds.toInt()
+        val order = songs.shuffled()
+        hooks?.cancel()
+        hooks = scope.launch {
+            val first = hook(order[0], length)
+            Extras.party.value = Party(from, 0)
+            // Every song gets a guessed part now, and its real chorus once its lyrics are read.
+            player.setMediaItems(order.mapIndexed { i, s -> playable(s.toMediaItem(if (i == 0) first else guessHook(s, length))) })
+            player.repeatMode = Player.REPEAT_MODE_ALL
+            player.prepare()
+            player.play()
+            findHooksAhead()
+        }
+    }
+
+    fun stopParty() {
+        if (Extras.party.value == null) return
+        hooks?.cancel()
+        fader.cancel()
+        val index = player.currentMediaItemIndex
+        val at = player.currentPosition + (player.currentMediaItem?.clippingConfiguration?.startPositionMs ?: 0)
+        val songs = List(player.mediaItemCount) { player.getMediaItemAt(it).toSong() }.filterNotNull()
+        Extras.party.value = null
+        // The song that is on carries on, whole.
+        player.setMediaItems(songs.map { playable(it.toMediaItem()) }, index, at)
+    }
+
+    fun forgetHooks() {
+        hooks?.cancel()
+    }
+
+    private suspend fun hook(song: Song, length: Int): Hook {
+        val words = withTimeoutOrNull(3_000) {
+            runCatching { runInterruptible(Dispatchers.IO) { lyrics.get(song) } }.getOrNull()
+        }
+        return findHook(song, words, length)
+    }
+
+    private fun findHooksAhead() {
+        if (Extras.party.value == null) return
+        hooks?.cancel()
+        hooks = scope.launch {
+            for (step in 1..2) {
+                val index = player.currentMediaItemIndex + step
+                if (index >= player.mediaItemCount) return@launch
+                val item = player.getMediaItemAt(index)
+                val song = item.toSong() ?: continue
+                val better = playable(song.toMediaItem(hook(song, settings.remixSeconds.toInt())))
+                // The next song may already be loaded from this part: only replace it if the part changed.
+                if (index != player.currentMediaItemIndex && index < player.mediaItemCount &&
+                    player.getMediaItemAt(index).mediaId == item.mediaId &&
+                    better.clippingConfiguration != item.clippingConfiguration
+                ) {
+                    player.replaceMediaItem(index, better)
+                }
+            }
+        }
+    }
+
+    private fun boomSoon() {
+        val sounds = drops ?: DropSounds().also { drops = it }
+        scope.launch {
+            sounds.rise()
+            delay(1_750)
+            if (player.isPlaying) sounds.boom()
         }
     }
 
@@ -150,7 +365,19 @@ class PlaybackService : MediaSessionService() {
             Futures.immediateFuture(mediaItems.map(::playable).toMutableList())
     }
 
+    /** Keeps trying through a switch from Wi-Fi to mobile data, but not when a song is simply gone. */
+    private object Retries : DefaultLoadErrorHandlingPolicy(6) {
+        override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+            if (generateSequence<Throwable>(info.exception) { it.cause }.any { it is SongUnavailableException }) {
+                C.TIME_UNSET
+            } else {
+                super.getRetryDelayMsFor(info)
+            }
+    }
+
     private companion object {
+        const val PARTY_BLEND = 2.5
+
         fun playable(item: MediaItem): MediaItem =
             item.buildUpon().setUri("wubz://song/${item.mediaId}").build()
     }

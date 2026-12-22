@@ -69,14 +69,14 @@ class SongSourceTest {
     @Test
     fun usesABackupVideoWhenTheFirstIsBlockedOrMissing() {
         blocked += "a"
-        val source = SongSource(client) { if (it == "b") throw IOException("removed") else url(it) }
+        val source = SongSource(client) { id, _ -> if (id == "b") throw IOException("removed") else url(id) }
         assertArrayEquals(audio, source.open("a,b,c", 0).readAll())
     }
 
     @Test
     fun getsANewLinkForTheSameVideoWhenOneStopsWorking() {
         val resolved = mutableListOf<String>()
-        val source = SongSource(client) { resolved += it; url("$it${resolved.size}") }
+        val source = SongSource(client) { id, _ -> resolved += id; url("$id${resolved.size}") }
         source.open("a,b", 0).close()
         blocked += "a1"
         source.open("a,b", 1000).close()
@@ -87,7 +87,7 @@ class SongSourceTest {
     fun carriesOnWithNewLinksWhenOneIsCutOffMidSong() {
         cutOff += setOf("a1", "a2")
         var count = 0
-        val source = SongSource(client, chunk = 1000) { count++; url("$it$count") }
+        val source = SongSource(client, chunk = 1000) { id, _ -> count++; url("$id$count") }
         assertArrayEquals(audio, source.open("a,b", 0).readAll())
         assertEquals(3, count)
     }
@@ -96,7 +96,7 @@ class SongSourceTest {
     fun reusesALinkUntilItIsOld() {
         var time = 0L
         var count = 0
-        val source = SongSource(client, now = { time }) { count++; url(it) }
+        val source = SongSource(client, now = { time }) { id, _ -> count++; url(id) }
         source.open("a", 0).close()
         source.open("a", 10).close()
         assertEquals(1, count)
@@ -107,7 +107,30 @@ class SongSourceTest {
 
     @Test
     fun reportsWhenNothingPlays() {
-        val source = SongSource(client) { throw IOException("removed") }
-        assertThrows(IOException::class.java) { source.open("a,b", 0) }
+        val source = SongSource(client) { _, _ -> throw IOException("removed") }
+        assertThrows(SongUnavailableException::class.java) { source.open("a,b", 0) }
+    }
+
+    @Test
+    fun beingOfflineIsNotTheSongsFault() {
+        var tries = 0
+        val source = SongSource(client) { _, _ -> tries++; throw IOException(java.net.UnknownHostException()) }
+        val e = assertThrows(IOException::class.java) { source.open("a,b", 0) }
+        assertEquals(true, e.isOffline())
+        assertEquals(1, tries)
+    }
+
+    @Test
+    fun savedPartsOnlyContinueFromTheSameFile() {
+        val pins = Pins.InMemory()
+        blocked += "a"
+        SongSource(client, pins) { id, _ -> url(id) }.open("a,b", 0).close()
+        // After a restart the first video works again, but the saved part came from the second.
+        blocked.clear()
+        val asked = mutableListOf<String>()
+        SongSource(client, pins) { id, _ -> asked += id; url(id) }.open("a,b", 900).close()
+        assertEquals(listOf("b"), asked)
+        pins.set(SongSource.key("a,b", Quality.Normal), Pins.Pin("b", 9))
+        assertThrows(IOException::class.java) { SongSource(client, pins) { id, _ -> url(id) }.open("a,b", 900) }
     }
 }
