@@ -86,11 +86,16 @@ val LocalBottomSpace = compositionLocalOf<Dp> { 24.dp }
 @Composable
 fun WubzTheme(settings: Settings, content: @Composable () -> Unit) {
     val dark = when (settings.theme) {
-        Theme.Black -> true
+        Theme.Midnight, Theme.Black -> true
         Theme.White -> false
         Theme.Phone -> isSystemInDarkTheme()
     }
-    Wubz.palette = if (dark) BlackPalette else WhitePalette
+    Wubz.palette = when {
+        !dark -> WhitePalette
+        settings.theme == Theme.Black -> BlackPalette
+        else -> MidnightPalette
+    }
+    Wubz.accent = settings.accent
     val view = LocalView.current
     SideEffect {
         // Dark clock and battery icons on white, light ones on black.
@@ -131,6 +136,11 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
     val behindBar = rememberHazeState()
     val behindSheet = rememberHazeState()
     val speed = if (settings.motion) 300 else 0
+
+    LaunchedEffect(Unit) { model.resumeImports() }
+    LaunchedEffect(model.opened) {
+        model.opened?.let { page = Page.Songs(it); playerOpen = false; model.openedShown() }
+    }
 
     BackHandler(page != null || tab != Tab.Home) { if (page != null) page = null else tab = Tab.Home }
 
@@ -225,7 +235,7 @@ private fun TabBar(tab: Tab, onTab: (Tab) -> Unit) {
     Row(Modifier.fillMaxWidth().height(62.dp)) {
         for (t in Tab.entries) {
             val on = t == tab
-            val ink = if (on) Wubz.Text else Wubz.Dim
+            val ink = if (on) Wubz.AccentText else Wubz.Dim
             Column(
                 Modifier.weight(1f).height(62.dp).clickable { onTab(t) }.semantics { role = Role.Tab; selected = on },
                 Arrangement.Center,
@@ -276,7 +286,7 @@ private fun MiniPlayer(model: AppModel, song: Song, cover: Modifier, onOpen: () 
         }
         val part = (rememberPosition(model) / model.duration().coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
         Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(2.dp).background(Wubz.Text.copy(alpha = 0.14f))) {
-            Box(Modifier.fillMaxWidth(part).height(2.dp).background(Wubz.Text))
+            Box(Modifier.fillMaxWidth(part).height(2.dp).background(Wubz.Highlight))
         }
     }
 }

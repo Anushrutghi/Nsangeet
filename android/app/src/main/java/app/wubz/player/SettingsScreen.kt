@@ -68,7 +68,7 @@ private fun Toggle(label: String, on: Boolean, note: String? = null, onChange: (
         Switch(
             on, onChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Wubz.Background, checkedTrackColor = Wubz.Text, checkedBorderColor = Color.Transparent,
+                checkedThumbColor = Wubz.OnAccent, checkedTrackColor = Wubz.Highlight, checkedBorderColor = Color.Transparent,
                 uncheckedThumbColor = Wubz.Dim, uncheckedTrackColor = Wubz.Raised, uncheckedBorderColor = Color.Transparent,
             ),
         )
@@ -84,7 +84,7 @@ private fun Amount(label: String, value: Float, range: ClosedFloatingPointRange<
         }
         Slider(
             value, onChange, Modifier.semantics { contentDescription = label }, valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = Wubz.Text, activeTrackColor = Wubz.Text, inactiveTrackColor = Wubz.Line),
+            colors = SliderDefaults.colors(thumbColor = Wubz.Text, activeTrackColor = Wubz.Highlight, inactiveTrackColor = Wubz.Line),
         )
     }
 }
@@ -125,6 +125,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
 
         Heading("Look")
         Choice("Theme", Theme.entries.map { it to it.label }, s.theme) { s.theme = it }
+        Choice("Accent color", Accent.entries.map { it to it.label }, s.accent) { s.accent = it }
         Choice("Glass", GlassLevel.entries.map { it to it.label }, s.glass) { s.glass = it }
         Choice("Text size", listOf(0.9f to "Small", 1f to "Normal", 1.15f to "Large", 1.3f to "Largest"), s.textSize) { s.textSize = it }
         Toggle("Animations", s.motion) { s.motion = it }

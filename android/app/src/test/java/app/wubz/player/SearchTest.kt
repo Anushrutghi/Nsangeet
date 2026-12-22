@@ -71,4 +71,16 @@ class SearchTest {
         assertNull(spotify.match(SpotifyTrack("Another song", "Nobody", 100)))
         server.shutdown()
     }
+
+    @Test
+    fun importsOnlyWhatIsSurelyTheSameSong() {
+        fun best(track: SpotifyTrack, vararg songs: Song) = Spotify(OkHttpClient(), { _, _, _ -> Results(songs.toList(), null) }).match(track)?.id
+        val maya = SpotifyTrack("Lekaki He Maya", "Kandara", 236)
+        assertEquals("alike", best(maya, song("Lekaki Hey Maya", "Kandara", "alike", 236)))
+        assertNull(best(maya, song("Lekaki Hey Maya", "Kandara", "long", 424)))
+        assertNull(best(SpotifyTrack("Ko Hola Tyo", "Sunil Giri", 280), song("Timi Aauchauki (Ko Hola Tyo) - Ko Hola Tyo 2", "Sunil Giri", "two", 281)))
+        assertNull(best(SpotifyTrack("Sapana", "Lov X", 153), song("Sapana (Live)", "Lov X", "live", 153)))
+        assertEquals("film", best(SpotifyTrack("Pardesiya - From \"Param Sundari\"", "Sonu Nigam", 232), song("Pardesiya (From \"Param Sundari\")", "Sonu Nigam", "film", 232)))
+        assertEquals("here", Spotify(OkHttpClient(), { _, _, _ -> error("no need") }).match(maya, listOf(song("Lekaki He Maya", "Kandara", "here", 236)))?.id)
+    }
 }

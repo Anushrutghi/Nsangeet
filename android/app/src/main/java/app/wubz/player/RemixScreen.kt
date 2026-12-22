@@ -112,7 +112,7 @@ private fun Bars() {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(bottom = 12.dp), Arrangement.spacedBy(6.dp), Alignment.Bottom) {
         for (level in levels) {
             val h by animateFloatAsState(level, tween(70), label = "bar")
-            Box(Modifier.weight(1f).fillMaxHeight(h.coerceIn(0.06f, 1f)).background(Wubz.Text, RoundedCornerShape(4.dp)))
+            Box(Modifier.weight(1f).fillMaxHeight(h.coerceIn(0.06f, 1f)).background(Wubz.Highlight, RoundedCornerShape(4.dp)))
         }
     }
 }

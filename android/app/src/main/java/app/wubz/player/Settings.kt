@@ -8,7 +8,10 @@ import androidx.core.content.edit
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
-enum class Theme(val label: String) { Black("Black"), White("White"), Phone("Follow phone") }
+enum class Theme(val label: String) { Midnight("Midnight"), Black("Black"), White("White"), Phone("Follow phone") }
+enum class Accent(val label: String, val color: Long?) {
+    Lime("Lime", 0xFFA3F536), Violet("Violet", 0xFFA78BFA), Sky("Sky", 0xFF38BDF8), Plain("Plain", null)
+}
 enum class GlassLevel(val label: String) { Off("Off"), Light("Light"), Strong("Strong") }
 
 /** One-tap sounds. */
@@ -24,7 +27,8 @@ enum class Effect(val label: String, val speed: Float, val pitch: Float, val bas
 class Settings private constructor(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-    var theme by choice("theme", Theme.Black)
+    var theme by choice("theme", Theme.Midnight)
+    var accent by choice("accent", Accent.Lime)
     var glass by choice("glass", GlassLevel.Strong)
     var motion by saved("motion", true)
     var textSize by saved("textSize", 1f)

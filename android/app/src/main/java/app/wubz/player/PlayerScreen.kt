@@ -79,7 +79,7 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, onClose: () -
     ) {
         Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceBetween) {
             IconAction(Icons.Down, "Close player", size = 30, onClick = onClose)
-            IconAction(Icons.Heart, if (liked) "Unlike" else "Like", if (liked) Wubz.Text else Wubz.Dim.copy(alpha = 0.5f)) { model.store.toggleLike(song) }
+            IconAction(Icons.Heart, if (liked) "Unlike" else "Like", if (liked) Wubz.AccentText else Wubz.Dim.copy(alpha = 0.5f)) { model.store.toggleLike(song) }
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp), Alignment.Center) {
             when (pane) {
@@ -101,8 +101,8 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, onClose: () -
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 IconAction(Icons.Shuffle, "Shuffle what’s next", Wubz.Dim, onClick = model::shuffleUpcoming)
                 IconAction(Icons.Previous, "Previous", size = 36, onClick = model::previous)
-                Box(Modifier.size(68.dp).clip(CircleShape).background(Wubz.Text).clickable(onClick = model::toggle), Alignment.Center) {
-                    PlayPause(model, 36, Wubz.Background)
+                Box(Modifier.size(68.dp).clip(CircleShape).background(Wubz.Highlight).clickable(onClick = model::toggle), Alignment.Center) {
+                    PlayPause(model, 36, Wubz.OnAccent)
                 }
                 IconAction(Icons.Next, "Next", size = 36, onClick = model::next)
                 val (icon, label) = when (model.repeat) {
@@ -110,7 +110,7 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, onClose: () -
                     Player.REPEAT_MODE_ALL -> Icons.Repeat to "Repeating the queue"
                     else -> Icons.Repeat to "Repeat is off"
                 }
-                IconAction(icon, label, if (model.repeat == Player.REPEAT_MODE_OFF) Wubz.Dim else Wubz.Text, onClick = model::cycleRepeat)
+                IconAction(icon, label, if (model.repeat == Player.REPEAT_MODE_OFF) Wubz.Dim else Wubz.AccentText, onClick = model::cycleRepeat)
             }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.Center) {
                 for ((p, name) in listOf(Pane.UpNext to "Up next", Pane.Lyrics to "Lyrics", Pane.Sound to "Sound")) {
@@ -175,7 +175,7 @@ private fun SeekBar(model: AppModel) {
         },
         modifier = Modifier.semantics { contentDescription = "Seek" },
         valueRange = 0f..duration.toFloat(),
-        colors = SliderDefaults.colors(thumbColor = Wubz.Text, activeTrackColor = Wubz.Text, inactiveTrackColor = Wubz.Line),
+        colors = SliderDefaults.colors(thumbColor = Wubz.Text, activeTrackColor = Wubz.Highlight, inactiveTrackColor = Wubz.Line),
     )
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.SpaceBetween) {
         OneLine(clock(shown.toDouble()), Wubz.Dim, 12)

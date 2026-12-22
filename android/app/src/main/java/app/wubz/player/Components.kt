@@ -97,7 +97,7 @@ fun SongRow(song: Song, onClick: () -> Unit, modifier: Modifier = Modifier, play
             if (playing) NowPlaying()
         }
         Column(Modifier.weight(1f)) {
-            OneLine(song.title, Wubz.Text, weight = if (playing) FontWeight.Black else FontWeight.Medium)
+            OneLine(song.title, if (playing) Wubz.AccentText else Wubz.Text, weight = if (playing) FontWeight.Black else FontWeight.Medium)
             OneLine(song.artist, Wubz.Dim, 13)
         }
         if (note != null) OneLine(note, Wubz.Dim, 12)
@@ -113,15 +113,15 @@ fun SongCard(song: Song, onClick: () -> Unit) {
             Cover(song, large = true)
             if (playing) NowPlaying()
         }
-        OneLine(song.title, Wubz.Text, weight = if (playing) FontWeight.Black else FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
+        OneLine(song.title, if (playing) Wubz.AccentText else Wubz.Text, weight = if (playing) FontWeight.Black else FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
         OneLine(song.artist, Wubz.Dim, 13)
     }
 }
 
 @Composable
 fun Pill(text: String, selected: Boolean = false, icon: ImageVector? = null, onClick: () -> Unit) {
-    val back = if (selected) Wubz.Text else Wubz.Raised
-    val ink = if (selected) Wubz.Background else Wubz.Text
+    val back = if (selected) Wubz.Highlight else Wubz.Raised
+    val ink = if (selected) Wubz.OnAccent else Wubz.Text
     Row(
         Modifier.height(if (icon != null) 48.dp else 40.dp).clip(RoundedCornerShape(50)).background(back)
             .clickable(onClick = onClick).padding(horizontal = 18.dp),
@@ -174,7 +174,7 @@ fun SongMenu(song: Song, liked: Boolean, onClose: () -> Unit, actions: List<Pair
             OneLine(song.title, weight = FontWeight.Bold)
             OneLine(song.artist, Wubz.Dim, 13)
         }
-        if (liked) Icon(Icons.Heart, "Liked", tint = Wubz.Text)
+        if (liked) Icon(Icons.Heart, "Liked", tint = Wubz.AccentText)
     }
     Column(Modifier.padding(top = 10.dp)) {
         for ((label, run) in actions) {

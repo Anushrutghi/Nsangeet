@@ -2,12 +2,12 @@ package app.wubz.player
 
 import java.text.Normalizer
 
-private val VERSION = Regex("""\b(remix|live|cover|slowed|reverb|sped|nightcore|acoustic|unplugged|instrumental|karaoke|lofi|lo-fi|mashup|reprise|version)\b""")
+internal val VERSION = Regex("""\b(remix|live|cover|slowed|reverb|sped|nightcore|acoustic|unplugged|instrumental|kar[ao]+ke|sequel|lofi|lo-fi|mashup|reprise|version)\b""")
 private val BRACKETS = Regex("""[(\[][^)\]]*[)\]]""")
 private val MARKS = Regex("""\p{Mn}+""")
 private val NOT_WORDS = Regex("""[^\p{L}\p{M}\p{N}]+""")
 
-private fun plain(s: String): String {
+internal fun plain(s: String): String {
     val latin = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD)
     // Accents don't matter in Latin text; in Devanagari the marks are vowels.
     return (if (latin.any { it in 'ऀ'..'ॿ' }) latin else latin.replace(MARKS, "")).replace(NOT_WORDS, "")
