@@ -64,6 +64,22 @@ export function primaryArtist(artist: string) {
   return artist.split(/\s*(?:&|,|\bft\.?|\bfeat\.?)\s*/i)[0].trim();
 }
 
+export type ArtistInfo = { name: string; tracks: Track[] };
+
+/** Everyone in the catalog, most songs first. */
+export const ARTISTS: ArtistInfo[] = (() => {
+  const map = new Map<string, Track[]>();
+  for (const t of CATALOG) {
+    const a = primaryArtist(t.artist);
+    map.set(a, [...(map.get(a) ?? []), t]);
+  }
+  return [...map.entries()]
+    .map(([name, tracks]) => ({ name, tracks }))
+    .sort((a, b) => b.tracks.length - a.tracks.length || a.name.localeCompare(b.name));
+})();
+export const ARTIST_BY_NAME = new Map(ARTISTS.map((a) => [a.name, a]));
+export const hasArtist = (name: string) => ARTIST_BY_NAME.has(name) || ARTIST_BY_NAME.has(primaryArtist(name));
+
 export function thumb(track: Track, size: "mq" | "hq" = "mq") {
   return `https://i.ytimg.com/vi/${track.videoIds[0]}/${size}default.jpg`;
 }

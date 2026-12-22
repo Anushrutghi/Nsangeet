@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { DM_Sans, Mukta } from "next/font/google";
 import ServiceWorkerRegister from "./components/ServiceWorkerRegister";
-import { THEME_SCRIPT } from "./lib/theme";
+import { LOOK_SCRIPT } from "./lib/userdata";
 import "./globals.css";
 
 const dmSans = DM_Sans({
@@ -18,8 +18,8 @@ const mukta = Mukta({
 export const metadata: Metadata = {
   metadataBase: new URL("https://nsangeet.app"),
   title: {
-    default: "WUBZ — Nepali, Hindi & English music",
-    template: "%s — WUBZ",
+    default: "WUBZ | Music. Unlimited.",
+    template: "%s | WUBZ",
   },
   description:
     "WUBZ: a simple music player with 900+ Nepali, Hindi and English songs and synced lyrics. Created by Anushrut Ghimire.",
@@ -46,7 +46,7 @@ export const metadata: Metadata = {
     "Anushrut Ghimire",
   ],
   openGraph: {
-    title: "WUBZ — Nepali, Hindi & English music",
+    title: "WUBZ | Music. Unlimited.",
     description:
       "A simple music player — 900+ Nepali, Hindi & English songs with synced lyrics. Created by Anushrut Ghimire.",
     type: "website",
@@ -56,7 +56,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "WUBZ — Nepali, Hindi & English music",
+    title: "WUBZ | Music. Unlimited.",
     description:
       "A simple music player — 900+ Nepali, Hindi & English songs with synced lyrics. Created by Anushrut Ghimire.",
     images: ["/icons/icon-512.png"],
@@ -76,7 +76,7 @@ export const metadata: Metadata = {
     title: "WUBZ",
   },
   other: {
-    "theme-color": "#0a0a0b",
+    "theme-color": "#080b14",
     author: "Anushrut Ghimire",
   },
 };
@@ -88,12 +88,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     // dev-only hydration warning that is not an app bug.
     <html
       lang="ne"
-      data-theme="black"
+      data-theme="midnight"
+      data-accent="lime"
       suppressHydrationWarning
       className={`${dmSans.variable} ${mukta.variable}`}
     >
       <body>
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: LOOK_SCRIPT }} />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{

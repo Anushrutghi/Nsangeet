@@ -1,72 +1,118 @@
 "use client";
 
 import Image from "next/image";
-import {
-  Activity,
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import { PLAYLISTS, primaryArtist, thumb, type Track } from "../lib/catalog";
+import { Activity, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ARTIST_BY_NAME, primaryArtist, thumb, type Track } from "../lib/catalog";
 import { getEngine, useEngine } from "../lib/engine";
-import { pushRecent, toggleLike, userStore } from "../lib/userdata";
-import { HomeIcon, LibraryNavIcon, RemixIcon } from "./icons";
+import { fromYouTube } from "../lib/outside";
+import { go, usePath } from "../lib/nav";
+import { radio } from "../lib/similar";
+import { applyLook, pushRecent, setSettings, toggleLike, userStore } from "../lib/userdata";
+import { ClockIcon, DiscoverIcon, HeartIcon, HomeIcon, ImportIcon, LibraryNavIcon, QueueIcon, RemixIcon, SearchNavIcon, SettingsIcon, VideoIcon } from "./icons";
+import ImportScreen from "./ImportScreen";
 import { fetchLyrics } from "./Lyrics";
-import PlayerSheet, { DeckSeek, Transport } from "./PlayerSheet";
-import { ARTIST_BY_NAME, ArtistScreen, Home, LibraryScreen, PlaylistScreen } from "./screens";
 import Opening from "./Opening";
+import PlayerSheet, { DeckSeek, Transport, Volume } from "./PlayerSheet";
+import QueueView from "./QueueView";
 import RemixScreen from "./RemixScreen";
-import { ActionsCtx, Art, LikesCtx, NowCtx, type Actions } from "./ui";
+import { ArtistScreen, Discover, HistoryScreen, Home, LibraryScreen, LikedScreen, PlaylistScreen } from "./screens";
+import SearchScreen from "./SearchScreen";
+import SettingsScreen from "./SettingsScreen";
+import { ActionsCtx, Art, LikesCtx, NowCtx, Toasts, toast, type Actions } from "./ui";
 
-type Tab = "home" | "remix" | "library";
-
-const NAV: { id: Tab; label: string }[] = [
-  { id: "home", label: "Home" },
-  { id: "remix", label: "Remix" },
-  { id: "library", label: "Library" },
+/** `phone`: in the bottom bar. The rest is on Home and in Library there. */
+const NAV: { to: string; label: string; phone?: boolean; icon: (on: boolean) => React.ReactNode }[] = [
+  { to: "/", label: "Home", phone: true, icon: (on) => <HomeIcon filled={on} /> },
+  { to: "/discover", label: "Discover", phone: true, icon: () => <DiscoverIcon /> },
+  { to: "/search", label: "Search", phone: true, icon: () => <SearchNavIcon /> },
+  { to: "/remix", label: "Remix", phone: true, icon: () => <RemixIcon /> },
+  { to: "/library", label: "Library", phone: true, icon: (on) => <LibraryNavIcon filled={on} /> },
+  { to: "/liked", label: "Liked songs", icon: (on) => <HeartIcon filled={on} /> },
+  { to: "/history", label: "History", icon: () => <ClockIcon /> },
+  { to: "/queue", label: "Queue", icon: () => <QueueIcon /> },
+  { to: "/import/spotify", label: "Import playlist", icon: () => <ImportIcon /> },
+  { to: "/youtube", label: "YouTube", icon: () => <VideoIcon size={24} /> },
+  { to: "/settings", label: "Settings", icon: () => <SettingsIcon /> },
 ];
+/** These stay mounted while hidden, so going back to them is instant. */
+const KEPT = ["/", "/discover", "/search", "/remix", "/library"];
+const TITLES = new Map(NAV.map((n) => [n.to, n.label]));
 
-function NavIcon({ id, on }: { id: Tab; on: boolean }) {
-  if (id === "home") return <HomeIcon filled={on} />;
-  if (id === "remix") return <RemixIcon />;
-  return <LibraryNavIcon filled={on} />;
+const order = (path: string) => {
+  const i = NAV.findIndex((n) => n.to === path);
+  return i < 0 ? NAV.length : i;
+};
+
+/** Screens slide the way their buttons sit in the menu. */
+function useWay(at: string) {
+  const [way, setWay] = useState<{ page: string; dir: "on" | "back" }>({ page: at, dir: "on" });
+  if (way.page !== at) setWay({ page: at, dir: order(at) < order(way.page) ? "back" : "on" });
+  return way.dir;
 }
 
-const focusSearch = () => window.setTimeout(() => document.getElementById("app-search")?.focus(), 60);
+/** Puts YouTube's own player over the spot the full player leaves for it. */
+function useVideoSpot(on: boolean, host: React.RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const spot = on && document.getElementById("video-spot");
+    const el = host.current;
+    if (!spot || !el) return;
+    let frame = 0;
+    // Follows the player while it slides open and when the window changes.
+    const follow = () => {
+      const r = spot.getBoundingClientRect();
+      Object.assign(el.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+      frame = requestAnimationFrame(follow);
+    };
+    follow();
+    el.classList.add("on");
+    return () => {
+      cancelAnimationFrame(frame);
+      el.classList.remove("on");
+      el.removeAttribute("style");
+    };
+  }, [on, host]);
+}
 
-export default function MusicApp() {
+export default function MusicApp({ path: first }: { path: string }) {
   const engine = getEngine();
   const s = useEngine();
   const user = useSyncExternalStore(userStore.subscribe, userStore.get, userStore.server);
+  const { settings } = user;
   const hostA = useRef<HTMLDivElement | null>(null);
   const hostB = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLElement | null>(null);
 
-  const [tab, setTab] = useState<Tab>("home");
-  // The tab bar reacts at once; the screen follows as soon as it is ready.
-  const shownTab = useDeferredValue(tab);
-  const [artist, setArtist] = useState<string | null>(null);
-  const [playlist, setPlaylist] = useState<string | null>(null);
+  const url = usePath(first);
+  // The bar reacts at once; the screen follows as soon as it is ready.
+  const shown = useDeferredValue(url);
+  const at = url.split("?")[0];
+  const [page, search = ""] = shown.split("?");
+  const query = useMemo(() => new URLSearchParams(search), [search]);
+
   const [sheet, setSheet] = useState(false);
-  // Which way screens slide: the way the tabs sit in the bar.
-  const [way, setWay] = useState<"on" | "back">("on");
+  const [video, setVideo] = useState(false);
   const [from, setFrom] = useState("WUBZ");
+  const way = useWay(at);
 
   useEffect(() => {
     if (!hostA.current || !hostB.current) return;
-    engine.start([hostA.current, hostB.current]);
+    engine.start([hostA.current.firstElementChild as HTMLElement, hostB.current.firstElementChild as HTMLElement]);
+    applyLook();
   }, [engine]);
+
+  // Settings that the player follows.
+  useEffect(() => engine.setCrossfade(settings.crossfade), [engine, settings.crossfade]);
+  useEffect(() => engine.setAutoplay(settings.autoplay), [engine, settings.autoplay]);
+  useEffect(() => engine.setVolume(settings.volume), [engine, settings.volume]);
+  useEffect(() => engine.setSpeed(settings.speed), [engine, settings.speed]);
 
   const live = engine.live();
   const deck = s.decks[live];
   const track = deck.track;
   const anyPlaying = s.decks[0].playing || s.decks[1].playing;
   const likes = useMemo(() => new Set(user.likes), [user.likes]);
+  const showVideo = video || (!!track && fromYouTube(track));
+  useVideoSpot(sheet && showVideo, live === 0 ? hostA : hostB);
 
   // Remember what actually got played.
   useEffect(() => {
@@ -81,10 +127,17 @@ export default function MusicApp() {
     if (tb) fetchLyrics(tb);
   }, [ta, tb]);
 
-  // Scroll to top when switching screens.
   useLayoutEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
-  }, [shownTab, artist, playlist]);
+  }, [shown]);
+  useEffect(() => {
+    if (page === "/search" || page === "/youtube") document.getElementById("app-search")?.focus({ preventScroll: true });
+  }, [page]);
+
+  const visit = useCallback((to: string) => {
+    setSheet(false);
+    go(to);
+  }, []);
 
   const actions = useMemo<Actions>(
     () => ({
@@ -95,73 +148,67 @@ export default function MusicApp() {
       playNext: (t: Track) => engine.enqueueNext(t),
       enqueue: (t: Track) => engine.enqueue(t),
       like: toggleLike,
+      radio: (t) => {
+        setFrom(`${t.title} radio`);
+        const list = [t, ...radio(t)];
+        // The song that is already on keeps playing; only what follows changes.
+        if (engine.getSnapshot().decks[engine.live()].track?.id === t.id) engine.setContext(list);
+        else engine.playFrom(list, t);
+        toast(`Radio from ${t.title}`);
+      },
       openArtist: (name) => {
         const key = ARTIST_BY_NAME.has(name) ? name : primaryArtist(name);
-        if (!ARTIST_BY_NAME.has(key)) return;
-        setArtist(key);
-        setPlaylist(null);
-        setSheet(false);
+        if (ARTIST_BY_NAME.has(key)) visit(`/artist?name=${encodeURIComponent(key)}`);
       },
-      openPlaylist: (id) => {
-        setPlaylist(id);
-        setArtist(null);
-        setSheet(false);
-      },
+      openPlaylist: (id) => visit(`/playlist?id=${id}`),
     }),
-    [engine],
-  );
-
-  const closeOverlay = useCallback(() => {
-    setArtist(null);
-    setPlaylist(null);
-  }, []);
-
-  const goTab = useCallback(
-    (t: Tab) => {
-      setWay(NAV.findIndex((n) => n.id === t) < NAV.findIndex((n) => n.id === tab) ? "back" : "on");
-      setTab(t);
-      closeOverlay();
-      setSheet(false);
-    },
-    [closeOverlay, tab],
+    [engine, visit],
   );
 
   // ----- keyboard shortcuts -----
   useEffect(() => {
+    if (!settings.shortcuts) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (el.tagName === "INPUT") {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) {
         if (e.key === "Escape") el.blur();
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || document.querySelector("dialog[open]")) return;
       const d = engine.live();
-      const time = engine.getSnapshot().decks[d].time;
+      const { time, track: now } = engine.getSnapshot().decks[d];
+      const volume = (by: number) => setSettings({ volume: Math.min(1, Math.max(0, Math.round((userStore.get().settings.volume + by) * 100) / 100)) });
+      const keys: Record<string, () => void> = {
+        " ": () => engine.toggle(d),
+        arrowright: () => engine.seek(d, time + 10),
+        arrowleft: () => engine.seek(d, Math.max(0, time - 10)),
+        arrowup: () => volume(0.05),
+        arrowdown: () => volume(-0.05),
+        n: () => engine.next(),
+        p: () => engine.prev(),
+        l: () => now && toggleLike(now.id),
+        q: () => visit("/queue"),
+        f: () => setSheet((x) => !x),
+        escape: () => setSheet(false),
+        "/": () => visit("/search"),
+      };
       const k = e.key.toLowerCase();
-      if (k === " ") {
-        // Space on a focused button presses that button.
-        if (el.tagName === "BUTTON") return;
-        e.preventDefault();
-        engine.toggle(d);
-      } else if (k === "arrowright") engine.seek(d, time + 10);
-      else if (k === "arrowleft") engine.seek(d, Math.max(0, time - 10));
-      else if (k === "n") engine.next();
-      else if (k === "p") engine.prev();
-      else if (k === "escape") setSheet(false);
-      else if (k === "/") {
-        e.preventDefault();
-        goTab("home");
-        focusSearch();
-      }
+      // Space on a focused button presses that button.
+      if (!keys[k] || (k === " " && el.closest("button, a"))) return;
+      e.preventDefault();
+      keys[k]();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [engine, goTab]);
+  }, [engine, visit, settings.shortcuts]);
 
   // ----- Media Session -----
   useEffect(() => {
+    if (track && anyPlaying) document.title = `${track.title} · ${track.artist} | WUBZ`;
+    else document.title = TITLES.has(at) && at !== "/" ? `${TITLES.get(at)} | WUBZ` : "WUBZ | Music. Unlimited.";
+  }, [track, anyPlaying, at]);
+  useEffect(() => {
     if (!track) return;
-    document.title = `${track.title} · ${track.artist} — WUBZ`;
     if (!("mediaSession" in navigator)) return;
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -190,71 +237,82 @@ export default function MusicApp() {
     set("seekto", (d) => d.seekTime != null && engine.seek(engine.live(), d.seekTime));
   }, [engine, anyPlaying]);
 
-  const dequeue = useCallback((id: string) => engine.dequeue(id), [engine]);
-  const clearQueue = useCallback(() => engine.clearQueue(), [engine]);
   const closeSheet = useCallback(() => setSheet(false), []);
-  const upcoming = useMemo(
-    () => (sheet ? engine.upcoming(15) : []),
-    // Recompute when the songs or queue change or the sheet opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sheet, ta, tb, s.queue, s.shuffle, live],
-  );
+  const artist = page === "/artist" ? ARTIST_BY_NAME.get(query.get("name") ?? "") : undefined;
 
-  const artistInfo = artist ? ARTIST_BY_NAME.get(artist) : undefined;
-  const playlistInfo = playlist ? PLAYLISTS.find((p) => p.id === playlist) : undefined;
-  const overlay = !!(artistInfo || playlistInfo);
+  const other = () => {
+    if (page === "/liked") return <LikedScreen likes={user.likes} />;
+    if (page === "/history") return <HistoryScreen user={user} />;
+    if (page === "/settings") return <SettingsScreen user={user} />;
+    if (page === "/import/spotify") return <ImportScreen key={search} url={query.get("url") ?? ""} />;
+    if (page === "/youtube") return <SearchScreen youtube searches={user.searches} playlists={user.playlists} />;
+    if (page === "/playlist") return <PlaylistScreen query={query} playlists={user.playlists} />;
+    if (page === "/queue")
+      return (
+        <div className="screen">
+          <h1>Queue</h1>
+          <QueueView from={from} />
+        </div>
+      );
+    if (artist) return <ArtistScreen key={artist.name} artist={artist} likes={user.likes} />;
+    if (page === "/artist") return <p className="screen empty">This artist isn’t on WUBZ.</p>;
+    return null;
+  };
 
   return (
     <ActionsCtx.Provider value={actions}>
       <LikesCtx.Provider value={likes}>
         <NowCtx.Provider value={track?.id ?? null}>
           <div className="shell">
-            <div className="yt-hosts" aria-hidden="true">
-              <div ref={hostA} />
-              <div ref={hostB} />
+            {/* YouTube swaps the inner element for its player. */}
+            <div ref={hostA} className="yt-host">
+              <div />
+            </div>
+            <div ref={hostB} className="yt-host">
+              <div />
             </div>
 
             <nav className="nav glass" aria-label="Main">
               <div className="logo">
-                <Image src="/brand/wubz-mark.svg" alt="" width={32} height={32} priority unoptimized />
-                WUBZ
+                <Image src="/brand/wubz-mark.svg" alt="" width={34} height={34} priority unoptimized />
+                <span>
+                  WUBZ
+                  <small>Music. Unlimited.</small>
+                </span>
               </div>
               {NAV.map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  className={tab === n.id ? "on" : ""}
-                  aria-current={tab === n.id ? "page" : undefined}
-                  onClick={() => goTab(n.id)}
+                <a
+                  key={n.to}
+                  href={n.to}
+                  className={`${at === n.to ? "on" : ""} ${n.phone ? "" : "wide-only"}`}
+                  aria-current={at === n.to ? "page" : undefined}
+                  title={n.label}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                    e.preventDefault();
+                    visit(n.to);
+                  }}
                 >
-                  <NavIcon id={n.id} on={tab === n.id} />
-                  {n.label}
-                </button>
+                  {n.icon(at === n.to)}
+                  <span>{n.label}</span>
+                </a>
               ))}
             </nav>
 
             <main className="content" ref={scrollRef} data-way={way}>
-              {artistInfo ? (
-                <ArtistScreen key={artistInfo.name} artist={artistInfo} onBack={closeOverlay} />
-              ) : (
-                playlistInfo && <PlaylistScreen key={playlistInfo.id} playlist={playlistInfo} onBack={closeOverlay} />
-              )}
-              {/* Tabs stay mounted (hidden ones idle), so switching is instant. */}
-              {NAV.map(({ id }) => (
-                <Activity key={id} mode={id === shownTab && !overlay ? "visible" : "hidden"}>
-                  {id === "home" ? (
-                    <Home recents={user.recents} likes={user.likes} />
-                  ) : id === "remix" ? (
+              {other()}
+              {KEPT.map((to) => (
+                <Activity key={to} mode={to === page ? "visible" : "hidden"}>
+                  {to === "/" ? (
+                    <Home user={user} />
+                  ) : to === "/discover" ? (
+                    <Discover recents={user.recents} />
+                  ) : to === "/search" ? (
+                    <SearchScreen youtube={false} searches={user.searches} playlists={user.playlists} />
+                  ) : to === "/remix" ? (
                     <RemixScreen likes={user.likes} />
                   ) : (
-                    <LibraryScreen
-                      likes={user.likes}
-                      recents={user.recents}
-                      queue={s.queue}
-                      upNext={s.decks[live === 0 ? 1 : 0].track}
-                      onDequeue={dequeue}
-                      onClearQueue={clearQueue}
-                    />
+                    <LibraryScreen user={user} />
                   )}
                 </Activity>
               ))}
@@ -271,6 +329,15 @@ export default function MusicApp() {
                 </button>
                 <Transport deck={deck} side={live} shuffle={s.shuffle} repeat={s.repeat} />
                 <DeckSeek side={live} active={!sheet} />
+                <div className="mini-tools" onClick={(e) => e.stopPropagation()}>
+                  <button type="button" className={`icon-btn ${likes.has(track.id) ? "on" : ""}`} aria-label={likes.has(track.id) ? "Unlike" : "Like"} onClick={() => toggleLike(track.id)}>
+                    <HeartIcon size={20} filled={likes.has(track.id)} />
+                  </button>
+                  <button type="button" className="icon-btn" aria-label="Queue" onClick={() => visit("/queue")}>
+                    <QueueIcon size={20} />
+                  </button>
+                  <Volume value={settings.volume} />
+                </div>
               </div>
             )}
 
@@ -281,11 +348,15 @@ export default function MusicApp() {
               from={from}
               shuffle={s.shuffle}
               repeat={s.repeat}
-              upcoming={upcoming}
+              settings={settings}
+              playlists={user.playlists}
+              video={showVideo}
+              onVideo={setVideo}
               onClose={closeSheet}
             />
 
             <Opening />
+            <Toasts />
 
             {s.failed && (
               <div className="notice" role="status">
