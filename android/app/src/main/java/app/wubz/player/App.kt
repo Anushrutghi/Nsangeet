@@ -164,10 +164,6 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
 
     LaunchedEffect(Unit) { model.resumeImports() }
     LifecycleStartEffect(Unit) { model.opened(); onStopOrDispose {} }
-    LaunchedEffect(model.offering, showOpening) {
-        if (model.offering && !showOpening) sheet = { model.update?.let { v -> UpdateSheet(model, v) { sheet = null } } }
-        if (!showOpening) model.offering = false
-    }
     LaunchedEffect(model.opened) {
         model.opened?.let { open(Page.Songs(it)); model.openedShown() }
     }
@@ -252,8 +248,11 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
             CompositionLocalProvider(LocalGlass provides Glass(behindSheet, settings.glass)) {
                 // Keeps what it shows while it slides away.
                 var shown by remember { mutableStateOf<Sheet?>(null) }
-                LaunchedEffect(sheet) { sheet?.let { shown = it } }
-                GlassSheet(sheet != null, onClose = { sheet = null }) { (sheet ?: shown)?.invoke(this) }
+                // The model holds the offer, so it stays when Android makes the window again, as after a turn of the phone.
+                val offer = remember(model.update) { model.update?.let<String, Sheet> { v -> { UpdateSheet(model, v) { model.offering = false } } } }
+                val now = offer?.takeIf { model.offering && !showOpening } ?: sheet
+                LaunchedEffect(now) { now?.let { shown = it } }
+                GlassSheet(now != null, onClose = { if (now === offer) model.offering = false else sheet = null }) { (now ?: shown)?.invoke(this) }
             }
             // Above the bars, so it hides neither them nor the player's buttons.
             AnimatedVisibility(
