@@ -38,11 +38,14 @@ jobs:
           packages: platform-tools platforms;android-37.0 build-tools;35.0.0
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew ${{ matrix.tasks }}
+      # The same app with a low version number, to try updating.
+      - if: matrix.name == 'apk'
+        run: cp app/build/outputs/apk/release/app-release.apk app-new.apk && ./gradlew assembleRelease -PoldVersion && mkdir apks && mv app/build/outputs/apk/release/app-release.apk apks/app-old.apk && mv app-new.apk apks/app-release.apk
       - if: matrix.name == 'apk'
         uses: actions/upload-artifact@v4
         with:
           name: wubz-apk
-          path: android/app/build/outputs/apk/release/*.apk
+          path: android/apks/*.apk
 
   emulator:
     needs: apk
@@ -66,7 +69,9 @@ jobs:
           arch: x86_64
           target: google_apis
           working-directory: android
-          script: ./smoke-test.sh apk/app-release.apk
+          script: |
+            ./update-test.sh apk/app-old.apk
+            ./smoke-test.sh apk/app-release.apk
       - if: always()
         uses: actions/upload-artifact@v4
         with:

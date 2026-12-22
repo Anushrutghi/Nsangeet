@@ -14,6 +14,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import java.io.File
 import java.io.IOException
 import java.util.Calendar
 import java.util.UUID
@@ -165,6 +166,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val installed = app.packageManager.getPackageInfo(app.packageName, 0)
     val version get() = installed.versionName.orEmpty()
 
+    /** Whether to show the update now: once each time WUBZ is opened, and when asked for. */
+    var offering by mutableStateOf(false)
+    var getting by mutableStateOf<Getting>(Getting.No)
+        private set
+    internal var checked = 0L
+
+    /** WUBZ came to the front. It can stay in memory for days, so this looks again after a few hours. */
+    fun opened() {
+        if (System.currentTimeMillis() - checked > 6 * 3_600_000L) checkForUpdate()
+    }
+
     fun checkForUpdate(tell: Boolean = false) {
         viewModelScope.launch {
             val newest = attempt {
@@ -173,8 +185,33 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     JSONObject(r.body!!.string())
                 }
             }
-            update = newest?.takeIf { it.optLong("code") > PackageInfoCompat.getLongVersionCode(installed) }?.optString("version")
+            if (newest != null) {
+                checked = System.currentTimeMillis()
+                offer(newest.takeIf { it.optLong("code") > PackageInfoCompat.getLongVersionCode(installed) }?.optString("version"))
+            }
             if (tell && update == null) say(if (newest == null) "Can’t check right now" else "You have the newest version")
+        }
+    }
+
+    internal fun offer(version: String?) {
+        if (version != update && getting !is Getting.Loading) getting = Getting.No
+        update = version
+        if (version != null) offering = true
+    }
+
+    /** Downloads the new version, then opens Android's installer. */
+    fun getUpdate() {
+        if (getting is Getting.Loading) return
+        getting = Getting.Loading(0f)
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val file = File(app.cacheDir, "update/wubz.apk")
+            val ok = attempt {
+                download(YouTube.client, "$SITE/wubz.apk", file) { getting = Getting.Loading(it) }
+                versionIn(app, file) > PackageInfoCompat.getLongVersionCode(installed)
+            }
+            getting = if (ok == true) Getting.Ready(file) else Getting.Failed
+            if (ok == true) install(app, file)
         }
     }
 
