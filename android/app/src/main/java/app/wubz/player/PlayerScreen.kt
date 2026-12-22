@@ -1,19 +1,26 @@
 package app.wubz.player
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +39,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,6 +59,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -74,7 +82,7 @@ import kotlinx.coroutines.withContext
 private enum class Pane { Cover, UpNext, Lyrics, Sound }
 
 @Composable
-fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, onClose: () -> Unit) {
+fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Modifier, onClose: () -> Unit) {
     val song = model.song ?: return
     val actions = LocalSongs.current
     val context = LocalContext.current
@@ -82,10 +90,19 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, onClose: () -
     var video by rememberSaveable { mutableStateOf(false) }
     Box(
         // Takes every touch, so nothing behind it is pressed.
-        Modifier.fillMaxSize().background(Wubz.Background).clickable(remember { MutableInteractionSource() }, null) {},
+        container.fillMaxSize().background(Wubz.Background).pointerInput(Unit) { detectTapGestures {} },
     ) {
     Ambient(song)
-    Column(Modifier.fillMaxSize().systemBarsPadding()) {
+    // Pull the player down to close it.
+    val far = with(LocalDensity.current) { 110.dp.toPx() }
+    var pull by remember { mutableFloatStateOf(0f) }
+    val pulled by animateFloatAsState(pull, spring(0.85f, 700f), label = "pull")
+    val drag = Modifier.draggable(
+        rememberDraggableState { pull = (pull + it).coerceAtLeast(0f) }, Orientation.Vertical, enabled = pane == Pane.Cover,
+        onDragStopped = { speed -> if (pull > far || speed > 2500) onClose(); pull = 0f },
+    )
+    val motion = model.settings.motion
+    Column(drag.fillMaxSize().offset { IntOffset(0, pulled.roundToInt()) }.systemBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             IconAction(Icons.Down, "Close player", size = 30, onClick = onClose)
             Box(Modifier.weight(1f).padding(horizontal = 8.dp), Alignment.Center) {
@@ -94,12 +111,18 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, onClose: () -
             IconAction(Icons.Video, "Show video", if (video) Wubz.AccentText else Wubz.Dim) { video = !video; pane = Pane.Cover }
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (pane == Pane.Cover || pane == Pane.Lyrics) 24.dp else 8.dp), Alignment.Center) {
-            when (pane) {
+            AnimatedContent(
+                pane, Modifier.fillMaxSize(), contentAlignment = Alignment.Center, label = "pane",
+                transitionSpec = {
+                    if (motion) (fadeIn(tween(220, 60)) + scaleIn(tween(280), 0.94f)) togetherWith (fadeOut(tween(140)) + scaleOut(tween(200), 0.94f))
+                    else EnterTransition.None togetherWith ExitTransition.None
+                },
+            ) { shown -> Box(Modifier.fillMaxSize(), Alignment.Center) { when (shown) {
                 Pane.Cover -> if (video) VideoPane(model, song) else SwipeCover(model, song, cover)
-                Pane.Sound -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { SoundPanel(model.settings) }
+                Pane.Sound -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { SoundPanel(model.settings, model) }
                 Pane.UpNext -> LazyColumn(Modifier.fillMaxSize()) { queue(model) }
                 Pane.Lyrics -> LyricsPane(model, song)
-            }
+            } } }
         }
         Column(Modifier.padding(24.dp, 16.dp, 24.dp, 0.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -115,7 +138,8 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, onClose: () -
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 IconAction(Icons.Shuffle, "Shuffle what’s next", Wubz.Dim, onClick = model::shuffleUpcoming)
                 IconAction(Icons.Previous, "Previous", size = 36, onClick = model::previous)
-                Box(Modifier.size(68.dp).clip(CircleShape).background(Wubz.Highlight).clickable(onClick = model::toggle), Alignment.Center) {
+                val round by animateIntAsState(if (model.playing) 34 else 50, spring(0.6f, 400f), label = "button")
+                Box(Modifier.size(68.dp).clip(RoundedCornerShape(round)).background(Wubz.Highlight).clickable(onClick = model::toggle), Alignment.Center) {
                     PlayPause(model, 36, Wubz.OnAccent)
                 }
                 IconAction(Icons.Next, "Next", size = 36, onClick = model::next)
@@ -226,7 +250,7 @@ private fun SeekBar(model: AppModel) {
     }
 }
 
-private fun clock(seconds: Double) = String.format(Locale.ROOT, "%d:%02d", seconds.toInt() / 60, seconds.toInt() % 60)
+fun clock(seconds: Double) = String.format(Locale.ROOT, "%d:%02d", seconds.toInt() / 60, seconds.toInt() % 60)
 
 private sealed interface Words {
     data object Loading : Words
@@ -280,10 +304,11 @@ private fun TimedLyrics(model: AppModel, song: Song, lyrics: Lyrics, size: Int) 
         }
         LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(top = 24.dp, bottom = maxHeight / 2)) {
             itemsIndexed(lyrics.lines) { i, l ->
+                val ink by animateColorAsState(if (i == active) Wubz.Text else Wubz.Dim.copy(alpha = 0.6f), tween(250), label = "line")
                 Text(
                     l.text,
                     Modifier.fillMaxWidth().clickable { model.seek((l.time + shift).coerceAtLeast(0.0)) }.padding(vertical = 8.dp),
-                    if (i == active) Wubz.Text else Wubz.Dim.copy(alpha = 0.6f),
+                    ink,
                     fontSize = size.sp,
                     fontWeight = FontWeight.Bold,
                     lineHeight = (size * 1.35f).sp,

@@ -1,16 +1,14 @@
 "use client";
 
 import { memo, useContext, useState } from "react";
-import { formatTime, hasArtist, thumb } from "../lib/catalog";
+import { formatTime, hasArtist, thumb, type Track } from "../lib/catalog";
 import { getEngine, useEngine, type DeckState, type Repeat, type Side } from "../lib/engine";
-import { setSettings, type Playlist, type Settings } from "../lib/userdata";
+import { setSettings, setSound, type Playlist, type Settings, type Sound } from "../lib/userdata";
 import {
   ChevronDownIcon,
   HeartIcon,
   MoonIcon,
   NextIcon,
-  PauseIcon,
-  PlayIcon,
   PlusIcon,
   PrevIcon,
   QueueIcon,
@@ -24,7 +22,7 @@ import {
 import Lyrics from "./Lyrics";
 import QueueView from "./QueueView";
 import { Mosaic, allLists } from "./screens";
-import { CrossfadeChoice, SleepChoice, SpeedChoice } from "./SettingsScreen";
+import { Choice, CrossfadeChoice, Row, SleepChoice, SpeedChoice, Switch } from "./SettingsScreen";
 import { AddToPlaylist, Art, Dialog, LikesCtx, share, toast, useActions } from "./ui";
 
 /** Seek slider that follows a deck's clock without re-rendering its parent. */
@@ -111,11 +109,11 @@ export function Transport({
       </button>
       <button
         type="button"
-        className={`play ${deck.buffering ? "loading" : ""}`}
+        className={`play ${deck.playing ? "playing" : ""} ${deck.buffering ? "loading" : ""}`}
         aria-label={deck.playing ? "Pause" : "Play"}
         onClick={() => engine.toggle(side)}
       >
-        {deck.playing ? <PauseIcon size={large ? 34 : 24} /> : <PlayIcon size={large ? 34 : 24} />}
+        <span className="play-icon" />
       </button>
       <button type="button" className="icon-btn" aria-label="Next" onClick={() => engine.next()}>
         <NextIcon size={skip} />
@@ -141,33 +139,80 @@ type Props = {
   shuffle: boolean;
   repeat: Repeat;
   settings: Settings;
+  sound?: Sound;
   playlists: Playlist[];
   video: boolean;
   onVideo: (on: boolean) => void;
   onClose: () => void;
 };
 
-/** The sound YouTube's player lets a website change, and where to get the rest. */
-function SoundPane({ settings }: { settings: Settings }) {
+const TIMES: [number, string][] = [
+  [1, "1"],
+  [2, "2"],
+  [3, "3"],
+  [5, "5"],
+  [10, "10"],
+];
+
+/** The sound YouTube's player lets a website change, for every song or only this one. */
+function SoundPane({ track, side, settings, own }: { track: Track; side: Side; settings: Settings; own?: Sound }) {
+  const engine = getEngine();
+  const { loop, times, played, remix } = useEngine();
+  const now = () => engine.getSnapshot().decks[side].time;
   return (
     <div className="pane-list sound-pane">
-      <SpeedChoice value={settings.speed} />
+      <Switch
+        title="Only for this song"
+        note={own ? `WUBZ remembers this for ${track.title}` : "Speed changes are for every song"}
+        on={!!own}
+        onChange={(on) => setSound(track.id, on ? { times } : null)}
+      />
+      <SpeedChoice value={own?.speed ?? settings.speed} onChange={(speed) => (own ? setSound(track.id, { speed }) : setSettings({ speed }))} />
+      {!remix.on && (
+        <>
+          <Row title="Play this song" note={times > 1 ? `Time ${Math.min(played + 1, times)} of ${times}` : "How many times before the next one"}>
+            <Choice
+              label="How many times to play this song"
+              value={times}
+              options={TIMES}
+              onChange={(n) => {
+                engine.setTimes(n);
+                if (own) setSound(track.id, { times: n });
+              }}
+            />
+          </Row>
+          <Row title="Loop a part" note={!loop ? "Tap when the part you like begins, then when it ends" : loop.end == null ? "Now tap “End here” when the part is over" : "This part plays again and again"}>
+            <div className="loop-row">
+              <button type="button" className={`chip ${loop ? "on" : ""}`} onClick={() => engine.setLoop({ start: now(), end: null })}>
+                {loop ? `From ${formatTime(loop.start)}` : "Start here"}
+              </button>
+              {loop && (
+                <>
+                  <button
+                    type="button"
+                    className={`chip ${loop.end != null ? "on" : ""}`}
+                    onClick={() => (now() >= loop.start + 1 ? engine.setLoop({ start: loop.start, end: now() }) : toast("Let it play a little longer first"))}
+                  >
+                    {loop.end != null ? `To ${formatTime(loop.end)}` : "End here"}
+                  </button>
+                  <button type="button" className="chip" onClick={() => engine.setLoop(null)}>
+                    Stop loop
+                  </button>
+                </>
+              )}
+            </div>
+          </Row>
+        </>
+      )}
       <CrossfadeChoice value={settings.crossfade} />
-      <div className="set-row">
-        <div>
-          <b>Volume</b>
-        </div>
+      <Row title="Volume">
         <Volume value={settings.volume} />
-      </div>
-      <div className="set-row">
-        <div>
-          <b>Bass and equalizer</b>
-          <small>These work in the WUBZ Android app. In a browser, YouTube’s player doesn’t let a website change its bass or treble.</small>
-        </div>
+      </Row>
+      <Row title="Equalizer, bass and effects" note="Only in the WUBZ Android app. In a browser, YouTube’s player doesn’t let a website change its bass or treble.">
         <a className="chip" href="/wubz.apk" download="WUBZ.apk">
           Get the app
         </a>
-      </div>
+      </Row>
     </div>
   );
 }
@@ -213,7 +258,7 @@ function Switcher({ playlists, onClose }: { playlists: Playlist[]; onClose: () =
   );
 }
 
-function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, playlists, video, onVideo, onClose }: Props) {
+function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound, playlists, video, onVideo, onClose }: Props) {
   // Phones show one thing at a time; wide screens always show lyrics or the list beside the cover.
   const [pane, setPane] = useState<Pane>("none");
   const [box, setBox] = useState<"add" | "tune" | "switch" | null>(null);
@@ -282,7 +327,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, playli
           {shown === "lyrics" ? (
             <DeckLyrics side={side} active={open} />
           ) : shown === "sound" ? (
-            <SoundPane settings={settings} />
+            <SoundPane track={track} side={side} settings={settings} own={sound} />
           ) : (
             <div className="pane-list">
               <QueueView from={from} />
@@ -313,7 +358,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, playli
       {box === "switch" && <Switcher playlists={playlists} onClose={close} />}
       {box === "tune" && (
         <Dialog title="Speed and sleep" onClose={close}>
-          <SpeedChoice value={settings.speed} />
+          <SpeedChoice value={sound?.speed ?? settings.speed} onChange={(speed) => (sound ? setSound(track.id, { speed }) : setSettings({ speed }))} />
           <SleepChoice />
         </Dialog>
       )}

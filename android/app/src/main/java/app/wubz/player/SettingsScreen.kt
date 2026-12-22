@@ -45,7 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-private fun <T> Choice(label: String, options: List<Pair<T, String>>, value: T, onPick: (T) -> Unit) {
+fun <T> Choice(label: String, options: List<Pair<T, String>>, value: T, onPick: (T) -> Unit) {
     Column(Modifier.padding(vertical = 8.dp)) {
         OneLine(label, size = 16, modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
         Chips { for ((v, name) in options) Pill(name, v == value) { onPick(v) } }
@@ -53,7 +53,7 @@ private fun <T> Choice(label: String, options: List<Pair<T, String>>, value: T, 
 }
 
 @Composable
-private fun Toggle(label: String, on: Boolean, note: String? = null, onChange: (Boolean) -> Unit) {
+fun Toggle(label: String, on: Boolean, note: String? = null, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(16.dp, 8.dp),
         Arrangement.spacedBy(16.dp),
@@ -74,7 +74,7 @@ private fun Toggle(label: String, on: Boolean, note: String? = null, onChange: (
 }
 
 @Composable
-private fun Amount(label: String, value: Float, range: ClosedFloatingPointRange<Float>, shown: String, onChange: (Float) -> Unit) {
+fun Amount(label: String, value: Float, range: ClosedFloatingPointRange<Float>, shown: String, onChange: (Float) -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
             OneLine(label, size = 16)
@@ -84,36 +84,10 @@ private fun Amount(label: String, value: Float, range: ClosedFloatingPointRange<
     }
 }
 
-private fun f(pattern: String, value: Float) = String.format(Locale.ROOT, pattern, value)
+fun f(pattern: String, value: Float) = String.format(Locale.ROOT, pattern, value)
 
 /** Rounds to a step, so a slider can land exactly on "normal". */
-private fun Float.step(size: Float) = Math.round(this / size) * size
-
-/** One-tap effects, bass, the equalizer and the rest. Changes are heard at once. */
-@Composable
-fun SoundPanel(settings: Settings) {
-    Choice("Effect", Effect.entries.map { it to it.label }, settings.effect) { it?.let(settings::apply) }
-    Amount("Bass", settings.bass, 0f..12f, f("+%.0f dB", settings.bass)) { settings.bass = it.step(1f) }
-    Choice("Equalizer", EQ_PRESETS, settings.equalizer) { settings.equalizer = it }
-    Fx.BANDS.forEachIndexed { i, hz ->
-        val name = if (hz < 1000) "$hz Hz" else f("%.1f kHz", hz / 1000f)
-        Amount(name, settings.equalizer[i], -12f..12f, f("%+.0f dB", settings.equalizer[i])) { v ->
-            settings.equalizer = settings.equalizer.mapIndexed { j, old -> if (j == i) v.step(1f) else old }
-        }
-    }
-    Amount("Speed", settings.speed, 0.5f..1.5f, f("%.2f×", settings.speed)) { settings.speed = it.step(0.05f) }
-    Amount("Pitch", settings.pitch, 0.5f..1.5f, f("%.2f×", settings.pitch)) { settings.pitch = it.step(0.05f) }
-    Amount("Reverb", settings.reverb, 0f..1f, f("%.0f%%", settings.reverb * 100)) { settings.reverb = it.step(0.05f) }
-    Amount("Around your head", settings.spin, 0f..1f, f("%.0f%%", settings.spin * 100)) { settings.spin = it.step(0.05f) }
-}
-
-private val EQ_PRESETS = listOf(
-    listOf(0f, 0f, 0f, 0f, 0f) to "Flat",
-    listOf(5f, 3f, 0f, 2f, 4f) to "Rock",
-    listOf(-1f, 2f, 4f, 3f, 0f) to "Vocal",
-    listOf(6f, 4f, 0f, 0f, 1f) to "Hip-hop",
-    listOf(0f, 0f, 1f, 3f, 5f) to "Bright",
-)
+fun Float.step(size: Float) = Math.round(this / size) * size
 
 @Composable
 fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
@@ -179,7 +153,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun Hint(text: String) = Text(text, Modifier.padding(16.dp, 6.dp, 16.dp, 8.dp), Wubz.Dim, fontSize = 13.sp)
+fun Hint(text: String) = Text(text, Modifier.padding(16.dp, 6.dp, 16.dp, 8.dp), Wubz.Dim, fontSize = 13.sp)
 
 @Composable
 private fun About(title: String, note: String, action: String? = null, onClick: () -> Unit = {}) {
@@ -194,7 +168,7 @@ private fun About(title: String, note: String, action: String? = null, onClick: 
 
 @Composable
 fun SpeedChoice(s: Settings) =
-    Choice("Speed", listOf(0.75f to "0.75×", 1f to "1×", 1.25f to "1.25×", 1.5f to "1.5×"), s.speed) { s.speed = it }
+    Choice("Speed", listOf(0.75f to "0.75×", 1f to "1×", 1.25f to "1.25×", 1.5f to "1.5×", 2f to "2×"), s.speed) { s.speed = it }
 
 @Composable
 fun SleepTimer() {
@@ -222,7 +196,7 @@ private fun Storage(model: AppModel, context: Context) {
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
             val ok = runCatching {
-                withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)!!.use { it.write(model.store.backup().toByteArray()) } }
+                withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)!!.use { it.write(model.backup().toByteArray()) } }
             }.isSuccess
             say(if (ok) "Backup saved" else "Couldn’t save the backup")
         }
@@ -231,7 +205,7 @@ private fun Storage(model: AppModel, context: Context) {
         if (uri != null) scope.launch {
             val ok = runCatching {
                 val text = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
-                model.store.restore(text, model.catalog.songs)
+                model.restore(text)
             }.isSuccess
             say(if (ok) "Backup restored" else "That file isn’t a WUBZ backup")
         }

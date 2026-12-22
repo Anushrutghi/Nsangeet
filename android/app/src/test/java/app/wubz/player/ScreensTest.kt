@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -132,6 +133,117 @@ class ScreensTest {
 
     private fun hasClickLabel(label: String) = SemanticsMatcher("click label $label") {
         it.config.getOrNull(SemanticsActions.OnClick)?.label == label
+    }
+
+    @Test
+    fun openingPlaysOnceAndLeaves() {
+        var done = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent { Opening { done++ } }
+        var at = 0L
+        for (t in listOf(16L, 300L, 540L, 716L, 1036L, 1250L, 1440L)) {
+            compose.mainClock.advanceTimeBy(t - at)
+            at = t
+            shot("opening-$t")
+            assertEquals(0, done)
+        }
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals(1, done)
+    }
+
+    @Test
+    fun songsKeepTheirOwnSound() {
+        val s = model.settings
+        val before = s.sound
+        s.sound = Sound(bass = 2f)
+        s.nowPlaying("a")
+        s.onlyThisSong = true
+        s.apply(Effect.Karaoke)
+        s.sound = s.sound.copy(times = 3)
+        assertEquals(Effect.Karaoke, s.effect)
+        s.nowPlaying("b")
+        assertFalse(s.onlyThisSong)
+        assertEquals(Sound(bass = 2f), s.sound)
+        s.sound = s.sound.copy(times = 2)
+        s.nowPlaying("a")
+        assertEquals(Effect.Karaoke.sound.copy(times = 3), s.sound)
+        // The number of rounds was for that one song.
+        s.nowPlaying("b")
+        assertEquals(1, s.sound.times)
+        // They come along in a backup.
+        val text = model.backup()
+        s.nowPlaying("a")
+        s.onlyThisSong = false
+        assertEquals(Sound(bass = 2f), s.sound)
+        model.restore(text)
+        assertEquals(3, s.sound.times)
+        // Effects leave your own equalizer alone, but take back one they brought.
+        val mine = List(10) { 1f }
+        s.sound = Sound(equalizer = mine)
+        s.apply(Effect.Slowed)
+        assertEquals(mine, s.sound.equalizer)
+        assertEquals(Effect.Slowed, s.effect)
+        s.apply(Effect.Underwater)
+        s.apply(Effect.Normal)
+        assertEquals(Sound(), s.sound)
+        s.onlyThisSong = false
+        s.nowPlaying(null)
+        s.sound = before
+    }
+
+    @Test
+    fun equalizerIsPulledByHand() {
+        val songs = model.catalog.songs.take(4)
+        model.showForTest(songs, 0)
+        model.settings.sound = Sound()
+        compose.setContent { WubzApp(model, opening = false) }
+        compose.onNode(hasClickLabel("Open player")).performClick()
+        compose.onNodeWithText("Sound").performClick()
+        compose.onNodeWithContentDescription("62 hertz").performScrollTo().performTouchInput { down(center); moveTo(topCenter); up() }
+        compose.onNodeWithContentDescription("8 kilohertz").performScrollTo().performTouchInput { down(center); moveTo(bottomCenter); up() }
+        compose.waitForIdle()
+        assertEquals(listOf(0f, 12f, 0f, 0f, 0f, 0f, 0f, 0f, -12f, 0f), model.settings.sound.equalizer)
+        compose.onNodeWithText("Rock").performScrollTo().performClick()
+        shot("sound-rock")
+        compose.onNodeWithText("3 times").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Start here").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Loop a part").performScrollTo()
+        compose.waitForIdle()
+        assertEquals(3, model.settings.sound.times)
+        assertEquals(0.0, Extras.loop.value!!.start, 0.0)
+        shot("sound-more")
+        Extras.loop.value = null
+        model.settings.sound = Sound()
+    }
+
+    @Test
+    fun screensMorphIntoEachOther() {
+        model.settings.motion = true
+        val songs = model.catalog.songs.take(12)
+        val mine = model.store.createPlaylist("Road trip", songs)
+        model.showForTest(songs, 2)
+        compose.setContent { WubzApp(model, opening = false) }
+        fun frames(name: String, vararg times: Long, start: () -> Unit) {
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            start()
+            var at = 0L
+            for (t in times) {
+                compose.mainClock.advanceTimeBy(t - at)
+                at = t
+                shot("morph-$name-$t")
+            }
+            compose.mainClock.autoAdvance = true
+            compose.waitForIdle()
+        }
+        frames("player", 80, 160, 280) { compose.onNode(hasClickLabel("Open player")).performClick() }
+        frames("close", 80, 160) { press("Close player") }
+        tab("Library")
+        frames("list", 16, 48, 80, 112, 160, 240) { compose.onNodeWithText("Road trip").performClick() }
+        compose.onNodeWithText("Edit songs").assertExists()
+        frames("back", 16, 48, 80, 112, 160, 240) { press("Back") }
+        compose.onNodeWithText("Your library").assertExists()
+        model.store.removePlaylist(mine.id)
     }
 
     @Test
@@ -249,6 +361,7 @@ class ScreensTest {
     @Test
     fun settingsAndBackupsAreKept() {
         val s = model.settings
+        s.sound = Sound()
         s.apply(Effect.Slowed)
         assertEquals(Effect.Slowed, s.effect)
         assertEquals(0.45f, s.fx.reverb)

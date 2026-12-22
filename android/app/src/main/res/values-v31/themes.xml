@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Wubz" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/start</item>
+        <item name="android:windowSplashScreenBackground">@color/start</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash</item>
+    </style>
+</resources>

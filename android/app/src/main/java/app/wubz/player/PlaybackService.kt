@@ -70,9 +70,24 @@ val MediaItem.startsAt get() = clippingConfiguration.startPositionMs / 1000.0
 /** A Remix party in progress. */
 data class Party(val from: String, val count: Int)
 
+/** A part of the song that plays over and over, in seconds. Without an end it is still being picked. */
+data class Loop(val start: Double, val end: Double? = null)
+
+/** Where to go back to from [at], in milliseconds, or null to play on. Just before the end, or the next song would start. */
+fun jumpBack(at: Long, length: Long, loop: Loop?): Long? = when {
+    loop?.end != null -> if (at >= minOf((loop.end * 1000).toLong(), length - 220)) (loop.start * 1000).toLong() else null
+    length - at < 220 -> 0
+    else -> null
+}
+
 /** Parts of the player that Android's media controls don't cover. The app and its service share one process. */
 object Extras {
     val party = MutableStateFlow<Party?>(null)
+
+    val loop = MutableStateFlow<Loop?>(null)
+
+    /** How many times the song has finished since it started. */
+    val played = MutableStateFlow(0)
 
     /** When the sleep timer ends, on [SystemClock.elapsedRealtime]'s clock. */
     val sleepAt = MutableStateFlow<Long?>(null)
@@ -121,15 +136,17 @@ class PlaybackService : MediaSessionService() {
         player = newPlayer(main = true)
         fader = Crossfader(
             player, { newPlayer(main = false) },
-            seconds = { if (Extras.party.value != null) PARTY_BLEND else settings.crossfade.toDouble() },
+            seconds = { if (staysOnSong()) 0.0 else if (Extras.party.value != null) PARTY_BLEND else settings.crossfade.toDouble() },
             master = ::sleepVolume,
             onBlend = { if (Extras.party.value != null && settings.dropSounds) boomSoon() },
+            onPrepare = { shapers.last().fx = shapers.first().fx },
         )
         player.repeatMode = Player.REPEAT_MODE_ALL
         val saved = store.queue()
         if (saved.isNotEmpty()) {
             player.setMediaItems(saved.map { playable(it.toMediaItem()) }, store.index().coerceIn(saved.indices), store.position())
         }
+        settings.nowPlaying(player.currentMediaItem?.toSong()?.id)
         applySettings()
         settings.onChange = ::applySettings
         player.addListener(Events())
@@ -150,6 +167,7 @@ class PlaybackService : MediaSessionService() {
         Extras.service = null
         Extras.party.value = null
         Extras.sleepAt.value = null
+        Extras.loop.value = null
         settings.onChange = null
         savePlace()
         scope.cancel()
@@ -190,13 +208,17 @@ class PlaybackService : MediaSessionService() {
         fader.follow(change)
     }
 
-    private fun applySettings() {
-        shapers.forEach { it.fx = settings.fx }
+    private fun applySettings() = applySettings(both = true)
+
+    /** Not [both]: a song that is fading out keeps its own sound. */
+    private fun applySettings(both: Boolean) {
+        (if (both) shapers else shapers.take(1)).forEach { it.fx = settings.fx }
         val sound = PlaybackParameters(settings.speed, settings.pitch)
-        onBoth {
+        val change = { it: ExoPlayer ->
             if (it.playbackParameters != sound) it.playbackParameters = sound
             it.skipSilenceEnabled = settings.skipSilence
         }
+        if (both) onBoth(change) else change(player)
         player.setHandleAudioBecomingNoisy(settings.pauseOnUnplug)
     }
 
@@ -216,6 +238,7 @@ class PlaybackService : MediaSessionService() {
         while (true) {
             val now = SystemClock.elapsedRealtime()
             fader.tick(now)
+            playAgain()
             if (Extras.sleepAt.value?.let { now >= it } == true) {
                 Extras.sleepAt.value = null
                 player.pause()
@@ -223,6 +246,19 @@ class PlaybackService : MediaSessionService() {
             if (n++ % 200 == 0) savePlace()
             delay(50)
         }
+    }
+
+    /** More of this song is to come, so nothing may blend into the next one. */
+    private fun staysOnSong() = Extras.party.value == null && (Extras.loop.value?.end != null || Extras.played.value + 1 < settings.sound.times)
+
+    /** Goes back for a looped part, or for another round of the song. */
+    private fun playAgain() {
+        if (!staysOnSong()) return
+        val loop = Extras.loop.value
+        val length = player.duration.takeIf { it != C.TIME_UNSET } ?: return
+        val to = jumpBack(player.currentPosition, length, loop) ?: return
+        if (loop?.end == null) Extras.played.value++
+        player.seekTo(to)
     }
 
     /** The last half minute before the sleep timer ends gets quieter. */
@@ -248,6 +284,10 @@ class PlaybackService : MediaSessionService() {
                 }
             }
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                Extras.loop.value = null
+                Extras.played.value = 0
+                settings.nowPlaying(p.currentMediaItem?.toSong()?.id)
+                applySettings(both = false)
                 Extras.party.value?.let { Extras.party.value = it.copy(count = it.count + 1) }
                 findHooksAhead()
                 addSimilarAtTheEnd()

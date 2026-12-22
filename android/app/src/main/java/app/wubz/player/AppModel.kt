@@ -229,6 +229,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Everything of the user's in one file; the website reads it too. */
+    fun backup() = JSONObject(store.backup()).put("sounds", Settings.soundsToJson(settings.songSounds)).toString()
+
+    fun restore(text: String) {
+        store.restore(text, catalog.songs)
+        JSONObject(text).optJSONObject("sounds")?.let { settings.addSongSounds(Settings.soundsFromJson(it)) }
+    }
+
     fun artist(song: Song) = catalog.artists.find { it.name == song.mainArtist }
 
     // ---------- search ----------

@@ -7,6 +7,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class Theme(val label: String) { Midnight("Midnight"), Black("Black"), White("White"), Phone("Follow phone") }
 enum class Accent(val label: String, val color: Long?) {
@@ -14,13 +16,53 @@ enum class Accent(val label: String, val color: Long?) {
 }
 enum class GlassLevel(val label: String) { Off("Off"), Light("Light"), Strong("Strong") }
 
-/** One-tap sounds. */
-enum class Effect(val label: String, val speed: Float, val pitch: Float, val bass: Float, val reverb: Float, val spin: Float) {
-    Normal("Normal", 1f, 1f, 0f, 0f, 0f),
-    Slowed("Slowed + reverb", 0.85f, 0.85f, 2f, 0.45f, 0f),
-    Nightcore("Nightcore", 1.25f, 1.25f, 0f, 0f, 0f),
-    Bass("Bass boost", 1f, 1f, 9f, 0f, 0f),
-    Around("8D", 1f, 1f, 0f, 0.15f, 1f),
+private val FLAT = List(Fx.BANDS.size) { 0f }
+
+/** How a song sounds. There is one for every song, and songs can have their own. */
+data class Sound(
+    val speed: Float = 1f,
+    val pitch: Float = 1f,
+    val bass: Float = 0f,
+    val reverb: Float = 0f,
+    val spin: Float = 0f,
+    val voice: Float = 0f,
+    val wide: Float = 0f,
+    val equalizer: List<Float> = FLAT,
+    /** How many times the song plays before the next one. */
+    val times: Int = 1,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("speed", speed.toDouble()).put("pitch", pitch.toDouble()).put("bass", bass.toDouble()).put("reverb", reverb.toDouble())
+        .put("spin", spin.toDouble()).put("voice", voice.toDouble()).put("wide", wide.toDouble()).put("times", times)
+        .put("equalizer", JSONArray(equalizer.map { it.toDouble() }))
+
+    companion object {
+        fun fromJson(o: JSONObject): Sound {
+            fun n(key: String, range: ClosedFloatingPointRange<Float>, default: Float = 0f) =
+                o.optDouble(key, default.toDouble()).toFloat().let { if (it.isNaN()) default else it.coerceIn(range) }
+            val eq = o.optJSONArray("equalizer")?.let { a -> List(a.length()) { a.optDouble(it, 0.0).toFloat().coerceIn(-12f, 12f) } }
+            return Sound(
+                n("speed", 0.5f..2f, 1f), n("pitch", 0.5f..1.5f, 1f), n("bass", 0f..12f), n("reverb", 0f..1f), n("spin", 0f..1f),
+                n("voice", 0f..1f), n("wide", 0f..1f), eq?.takeIf { it.size == FLAT.size } ?: FLAT, o.optInt("times", 1).coerceIn(1, 10),
+            )
+        }
+    }
+}
+
+/** One-tap sounds. Those with their own equalizer replace yours; the others leave it alone. */
+enum class Effect(val label: String, val sound: Sound) {
+    Normal("Normal", Sound()),
+    Slowed("Slowed + reverb", Sound(0.85f, 0.85f, 2f, 0.45f)),
+    Nightcore("Nightcore", Sound(1.25f, 1.25f)),
+    Bass("Bass boost", Sound(bass = 9f)),
+    Around("8D", Sound(reverb = 0.15f, spin = 1f)),
+    Karaoke("Karaoke", Sound(voice = 1f)),
+    Hall("Concert hall", Sound(reverb = 0.6f, wide = 0.5f)),
+    LoFi("Lo-fi", Sound(0.95f, 0.95f, 3f, 0.15f, equalizer = listOf(0f, 2f, 3f, 2f, 1f, 0f, -2f, -5f, -9f, -12f))),
+    Underwater("Underwater", Sound(reverb = 0.35f, equalizer = listOf(3f, 4f, 3f, 0f, -5f, -10f, -12f, -12f, -12f, -12f))),
+    Radio("Old radio", Sound(equalizer = listOf(-12f, -12f, -11f, -5f, 2f, 5f, 4f, -2f, -11f, -12f))),
+    Deep("Deep voice", Sound(pitch = 0.8f)),
+    High("High voice", Sound(pitch = 1.3f)),
 }
 
 /** The user's choices, saved as they change. Screens that read one update when it does. */
@@ -41,14 +83,81 @@ class Settings private constructor(context: Context) {
     var mobileQuality by choice("mobileQuality", Quality.Normal)
     var even by saved("even", false)
     var crossfade by saved("crossfade", 0f)
-    var equalizer by saved("equalizer", List(Fx.BANDS.size) { 0f })
 
-    /** Sound effects for any song; Remix uses them too. */
-    var speed by saved("speed", 1f)
-    var pitch by saved("pitch", 1f)
-    var bass by saved("bass", 0f)
-    var reverb by saved("reverb", 0f)
-    var spin by saved("spin", 0f)
+    // ---------- sound: the same for every song, unless a song has its own ----------
+
+    private var general by mutableStateOf(readGeneral())
+    var songSounds by mutableStateOf(readSongs())
+        private set
+    private var songId by mutableStateOf<String?>(null)
+
+    var sound: Sound
+        get() = songSounds[songId] ?: general
+        set(value) {
+            val id = songId
+            if (id != null && id in songSounds) {
+                songSounds = songSounds + (id to value)
+                saveSongs()
+            } else {
+                general = value
+                prefs.edit { putString("sound", value.toJson().toString()) }
+            }
+            onChange?.invoke()
+        }
+
+    /** Whether the playing song has a sound of its own. */
+    var onlyThisSong: Boolean
+        get() = songId in songSounds
+        set(on) {
+            val id = songId ?: return
+            songSounds = if (on) songSounds + (id to sound) else songSounds - id
+            saveSongs()
+            onChange?.invoke()
+        }
+
+    /** Another song starts: use its sound. Playing it more times was for the last one. */
+    fun nowPlaying(id: String?) {
+        if (id == songId) return
+        songId = id
+        if (general.times != 1) general = general.copy(times = 1)
+    }
+
+    /** Adds sounds from a backup, keeping those already here. */
+    fun addSongSounds(more: Map<String, Sound>) {
+        songSounds = more + songSounds
+        saveSongs()
+        onChange?.invoke()
+    }
+
+    var speed: Float
+        get() = sound.speed
+        set(v) { sound = sound.copy(speed = v) }
+    var pitch: Float
+        get() = sound.pitch
+        set(v) { sound = sound.copy(pitch = v) }
+
+    /** While held, songs sound as they were made. */
+    var original by mutableStateOf(false)
+        private set
+
+    fun hearOriginal(on: Boolean) {
+        original = on
+        onChange?.invoke()
+    }
+
+    private fun saveSongs() = prefs.edit { putString("songSounds", soundsToJson(songSounds).toString()) }
+
+    private fun readSongs() = runCatching { soundsFromJson(JSONObject(prefs.getString("songSounds", null) ?: "{}")) }.getOrDefault(emptyMap())
+
+    private fun readGeneral(): Sound {
+        prefs.getString("sound", null)?.let { text -> runCatching { return Sound.fromJson(JSONObject(text)).copy(times = 1) } }
+        // Before 0.5 each part was saved alone, and the equalizer had 5 bands.
+        val old = prefs.getString("equalizer", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }.orEmpty()
+        return Sound(
+            prefs.getFloat("speed", 1f), prefs.getFloat("pitch", 1f), prefs.getFloat("bass", 0f), prefs.getFloat("reverb", 0f), prefs.getFloat("spin", 0f),
+            equalizer = if (old.size == 5) listOf(0, 0, 1, 1, 2, 2, 3, 3, 4, 4).map { old[it] } else FLAT,
+        )
+    }
 
     var pauseOnUnplug by saved("pauseOnUnplug", true)
     var skipSilence by saved("skipSilence", false)
@@ -60,22 +169,23 @@ class Settings private constructor(context: Context) {
     var remixSeconds by saved("remixSeconds", 45f)
     var dropSounds by saved("dropSounds", true)
 
-    val fx get() = Fx(equalizer, bass, reverb, spin, even)
+    val fx get() = sound.run { if (original) Fx(even = even) else Fx(equalizer, bass, reverb, spin, voice, wide, even) }
 
     /** Called after any change, so the player can follow. */
     var onChange: (() -> Unit)? = null
 
     fun apply(preset: Effect) {
-        speed = preset.speed
-        pitch = preset.pitch
-        bass = preset.bass
-        reverb = preset.reverb
-        spin = preset.spin
+        val now = sound
+        val borrowed = Effect.entries.any { it.sound.equalizer != FLAT && it.sound.equalizer == now.equalizer }
+        val eq = if (preset.sound.equalizer != FLAT || borrowed) preset.sound.equalizer else now.equalizer
+        sound = preset.sound.copy(equalizer = eq, times = now.times)
     }
 
-    val effect get() = Effect.entries.find {
-        it.speed == speed && it.pitch == pitch && it.bass == bass && it.reverb == reverb && it.spin == spin
-    }
+    val effect: Effect?
+        get() {
+            val now = sound.copy(times = 1)
+            return Effect.entries.find { it.sound == now } ?: Effect.entries.find { it.sound.equalizer == FLAT && it.sound == now.copy(equalizer = FLAT) }
+        }
 
     private inline fun <reified E : Enum<E>> choice(key: String, default: E): ReadWriteProperty<Any?, E> {
         val first = prefs.getString(key, null)?.let { name -> enumValues<E>().find { it.name == name } } ?: default
@@ -90,11 +200,6 @@ class Settings private constructor(context: Context) {
 
     private fun saved(key: String, default: Float): ReadWriteProperty<Any?, Float> =
         Saved(prefs.getFloat(key, default)) { prefs.edit { putFloat(key, it) } }
-
-    private fun saved(key: String, default: List<Float>): ReadWriteProperty<Any?, List<Float>> {
-        val first = prefs.getString(key, null)?.split(",")?.mapNotNull { it.toFloatOrNull() }?.takeIf { it.size == default.size }
-        return Saved(first ?: default) { prefs.edit { putString(key, it.joinToString(",")) } }
-    }
 
     private inner class Saved<T>(first: T, private val save: (T) -> Unit) : ReadWriteProperty<Any?, T> {
         private var value by mutableStateOf(first)
@@ -113,5 +218,10 @@ class Settings private constructor(context: Context) {
         fun get(context: Context): Settings = instance ?: synchronized(this) {
             instance ?: Settings(context.applicationContext).also { instance = it }
         }
+
+        fun soundsToJson(sounds: Map<String, Sound>) = JSONObject().apply { sounds.forEach { (id, sound) -> put(id, sound.toJson()) } }
+
+        fun soundsFromJson(o: JSONObject): Map<String, Sound> =
+            o.keys().asSequence().mapNotNull { id -> o.optJSONObject(id)?.let { id to Sound.fromJson(it) } }.toMap()
     }
 }

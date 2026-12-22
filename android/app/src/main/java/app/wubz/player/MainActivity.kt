@@ -13,6 +13,8 @@ class MainActivity : ComponentActivity() {
         val opening = !opened
         opened = true
         setContent { WubzApp(viewModel(), opening) }
+        // The start picture has done its work; don't draw it under every screen.
+        window.setBackgroundDrawableResource(R.color.start)
     }
 
     private companion object {

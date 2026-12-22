@@ -4,6 +4,10 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -93,6 +97,24 @@ class SongActions(
     val likes: Set<String>,
     val compact: Boolean,
 )
+
+/** Lets a picture grow from one screen into the next. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+class Morph(val shared: SharedTransitionScope, val visible: AnimatedVisibilityScope)
+
+/** Null when animations are off. */
+val LocalMorph = staticCompositionLocalOf<Morph?> { null }
+
+/** Things with the same [key] on two screens turn into each other. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.morph(key: String?): Modifier {
+    val m = LocalMorph.current
+    if (m == null || key == null) return this
+    return with(m.shared) {
+        this@morph.sharedElement(rememberSharedContentState(key), m.visible, boundsTransform = { _, _ -> spring(0.86f, 380f) })
+    }
+}
 
 typealias Sheet = @Composable ColumnScope.() -> Unit
 
