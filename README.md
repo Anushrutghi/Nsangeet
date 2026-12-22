@@ -4,7 +4,7 @@
 
 ### नेपाली · हिन्दी · English — a simple music player
 
-**WUBZ** (formerly Nsangeet) is a simple web music player with 450+ songs in Nepali, Hindi and English, with lyrics for most of them.
+**WUBZ** (formerly Nsangeet) is a simple web music player with 900+ songs, led by the all-time most played hits, with lyrics for most of them.
 
 🎧 **Live:** https://nsangeet.vercel.app/
 

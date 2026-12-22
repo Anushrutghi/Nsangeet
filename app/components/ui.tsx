@@ -59,7 +59,7 @@ function TrackMenu({ track, onClose }: { track: Track; onClose: () => void }) {
   return createPortal(
     <>
       <div className="menu-scrim" onClick={onClose} />
-      <div className="menu" role="menu">
+      <div className="menu glass" role="menu">
         <div className="menu-head">
           <Art track={track} />
           <div>

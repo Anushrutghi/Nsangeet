@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { DM_Sans, Mukta } from "next/font/google";
 import ServiceWorkerRegister from "./components/ServiceWorkerRegister";
+import { THEME_SCRIPT } from "./lib/theme";
 import "./globals.css";
 
 const dmSans = DM_Sans({
@@ -21,7 +22,7 @@ export const metadata: Metadata = {
     template: "%s — WUBZ",
   },
   description:
-    "WUBZ: a simple music player with 450+ Nepali, Hindi and English songs and synced lyrics. Created by Anushrut Ghimire.",
+    "WUBZ: a simple music player with 900+ Nepali, Hindi and English songs and synced lyrics. Created by Anushrut Ghimire.",
   applicationName: "WUBZ",
   authors: [{ name: "Anushrut Ghimire", url: "https://www.anushrut.com.np/" }],
   creator: "Anushrut Ghimire",
@@ -47,7 +48,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "WUBZ — Nepali, Hindi & English music",
     description:
-      "A simple music player — 450+ Nepali, Hindi & English songs with synced lyrics. Created by Anushrut Ghimire.",
+      "A simple music player — 900+ Nepali, Hindi & English songs with synced lyrics. Created by Anushrut Ghimire.",
     type: "website",
     siteName: "WUBZ",
     url: "https://nsangeet.app",
@@ -57,7 +58,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "WUBZ — Nepali, Hindi & English music",
     description:
-      "A simple music player — 450+ Nepali, Hindi & English songs with synced lyrics. Created by Anushrut Ghimire.",
+      "A simple music player — 900+ Nepali, Hindi & English songs with synced lyrics. Created by Anushrut Ghimire.",
     images: ["/icons/icon-512.png"],
   },
   robots: {
@@ -75,7 +76,7 @@ export const metadata: Metadata = {
     title: "WUBZ",
   },
   other: {
-    "theme-color": "#0b0a0c",
+    "theme-color": "#0a0a0b",
     author: "Anushrut Ghimire",
   },
 };
@@ -87,10 +88,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     // dev-only hydration warning that is not an app bug.
     <html
       lang="ne"
+      data-theme="black"
       suppressHydrationWarning
       className={`${dmSans.variable} ${mukta.variable}`}
     >
       <body>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
@@ -100,7 +103,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               name: "WUBZ",
               url: "https://nsangeet.app",
               description:
-                "Simple web music player with 450+ Nepali, Hindi and English songs and synced lyrics. Created by Anushrut Ghimire.",
+                "Simple web music player with 900+ Nepali, Hindi and English songs and synced lyrics. Created by Anushrut Ghimire.",
               inLanguage: "ne",
               author: {
                 "@type": "Person",

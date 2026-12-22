@@ -12,26 +12,28 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { PLAYLISTS, primaryArtist, thumb, type Lang, type Track } from "../lib/catalog";
+import { PLAYLISTS, primaryArtist, thumb, type Track } from "../lib/catalog";
 import { getEngine, useEngine } from "../lib/engine";
 import { pushRecent, toggleLike, userStore } from "../lib/userdata";
-import { HomeIcon, LibraryNavIcon, SearchNavIcon } from "./icons";
+import { HomeIcon, LibraryNavIcon, RemixIcon } from "./icons";
 import { fetchLyrics } from "./Lyrics";
 import PlayerSheet, { DeckSeek, Transport } from "./PlayerSheet";
-import { ARTIST_BY_NAME, ArtistScreen, Home, LibraryScreen, PlaylistScreen, SearchScreen } from "./screens";
+import { ARTIST_BY_NAME, ArtistScreen, Home, LibraryScreen, PlaylistScreen } from "./screens";
+import Opening from "./Opening";
+import RemixScreen from "./RemixScreen";
 import { ActionsCtx, Art, LikesCtx, NowCtx, type Actions } from "./ui";
 
-type Tab = "home" | "search" | "library";
+type Tab = "home" | "remix" | "library";
 
 const NAV: { id: Tab; label: string }[] = [
   { id: "home", label: "Home" },
-  { id: "search", label: "Search" },
+  { id: "remix", label: "Remix" },
   { id: "library", label: "Library" },
 ];
 
 function NavIcon({ id, on }: { id: Tab; on: boolean }) {
   if (id === "home") return <HomeIcon filled={on} />;
-  if (id === "search") return <SearchNavIcon />;
+  if (id === "remix") return <RemixIcon />;
   return <LibraryNavIcon filled={on} />;
 }
 
@@ -50,27 +52,15 @@ export default function MusicApp() {
   const shownTab = useDeferredValue(tab);
   const [artist, setArtist] = useState<string | null>(null);
   const [playlist, setPlaylist] = useState<string | null>(null);
-  const [lang, setLangState] = useState<Lang | "all">("all");
   const [sheet, setSheet] = useState(false);
+  // Which way screens slide: the way the tabs sit in the bar.
+  const [way, setWay] = useState<"on" | "back">("on");
   const [from, setFrom] = useState("WUBZ");
 
   useEffect(() => {
     if (!hostA.current || !hostB.current) return;
     engine.start([hostA.current, hostB.current]);
-    const saved = engine.savedLang;
-    if (saved !== "all") {
-      const t = window.setTimeout(() => setLangState(saved), 0);
-      return () => window.clearTimeout(t);
-    }
   }, [engine]);
-
-  const setLang = useCallback(
-    (l: Lang | "all") => {
-      setLangState(l);
-      engine.setSavedLang(l);
-    },
-    [engine],
-  );
 
   const live = engine.live();
   const deck = s.decks[live];
@@ -128,12 +118,12 @@ export default function MusicApp() {
 
   const goTab = useCallback(
     (t: Tab) => {
+      setWay(NAV.findIndex((n) => n.id === t) < NAV.findIndex((n) => n.id === tab) ? "back" : "on");
       setTab(t);
       closeOverlay();
       setSheet(false);
-      if (t === "search") focusSearch();
     },
-    [closeOverlay],
+    [closeOverlay, tab],
   );
 
   // ----- keyboard shortcuts -----
@@ -160,7 +150,8 @@ export default function MusicApp() {
       else if (k === "escape") setSheet(false);
       else if (k === "/") {
         e.preventDefault();
-        goTab("search");
+        goTab("home");
+        focusSearch();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -223,7 +214,7 @@ export default function MusicApp() {
               <div ref={hostB} />
             </div>
 
-            <nav className="nav" aria-label="Main">
+            <nav className="nav glass" aria-label="Main">
               <div className="logo">
                 <Image src="/brand/wubz-mark.svg" alt="" width={32} height={32} priority unoptimized />
                 WUBZ
@@ -242,7 +233,7 @@ export default function MusicApp() {
               ))}
             </nav>
 
-            <main className="content" ref={scrollRef}>
+            <main className="content" ref={scrollRef} data-way={way}>
               {artistInfo ? (
                 <ArtistScreen key={artistInfo.name} artist={artistInfo} onBack={closeOverlay} />
               ) : (
@@ -252,9 +243,9 @@ export default function MusicApp() {
               {NAV.map(({ id }) => (
                 <Activity key={id} mode={id === shownTab && !overlay ? "visible" : "hidden"}>
                   {id === "home" ? (
-                    <Home lang={lang} onLang={setLang} recents={user.recents} likes={user.likes} />
-                  ) : id === "search" ? (
-                    <SearchScreen />
+                    <Home recents={user.recents} likes={user.likes} />
+                  ) : id === "remix" ? (
+                    <RemixScreen likes={user.likes} />
                   ) : (
                     <LibraryScreen
                       likes={user.likes}
@@ -270,7 +261,7 @@ export default function MusicApp() {
             </main>
 
             {track && (
-              <div className="mini" onClick={() => setSheet(true)}>
+              <div className="mini glass" onClick={() => setSheet(true)}>
                 <button type="button" className="mini-open" aria-label="Open player">
                   <Art track={track} />
                   <span className="mini-text">
@@ -293,6 +284,8 @@ export default function MusicApp() {
               upcoming={upcoming}
               onClose={closeSheet}
             />
+
+            <Opening />
 
             {s.failed && (
               <div className="notice" role="status">
