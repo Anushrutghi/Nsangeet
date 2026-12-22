@@ -43,3 +43,32 @@ jobs:
         with:
           name: wubz-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+
+  emulator:
+    needs: apk
+    # Runs even if lint or a unit test failed, as long as there is an APK.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wubz-debug-apk
+          path: android/apk
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          working-directory: android
+          script: ./smoke-test.sh apk/app-debug.apk
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke
+          path: android/smoke
