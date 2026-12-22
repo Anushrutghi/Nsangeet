@@ -30,6 +30,8 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   // Search results and playlists must be fresh.
   if (url.pathname.startsWith("/api/")) return;
+  // The Android app is a large download: no copy in the cache.
+  if (url.pathname.endsWith(".apk")) return;
 
   // Navigation: network first, fall back to cached shell for offline start.
   if (request.mode === "navigate") {

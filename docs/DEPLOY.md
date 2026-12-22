@@ -34,3 +34,7 @@ cd android
 
 The APK is written to `android/app/build/outputs/apk/release/`. It is signed with the debug
 key. For a public release, sign with your own key, and never commit it.
+
+The website offers the app in Settings as `public/wubz.apk`. After a new release build, copy
+`android/app/build/outputs/apk/release/app-release.apk` over it and update the version in
+`app/components/SettingsScreen.tsx`.
