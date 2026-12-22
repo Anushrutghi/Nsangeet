@@ -11,8 +11,8 @@ android {
         applicationId = "app.wubz.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
     compileOptions {
         // NewPipeExtractor uses Java APIs that older Android versions lack.
@@ -21,6 +21,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    buildTypes {
+        release {
+            // Not shrunk: the YouTube library loads parts of itself by name.
+            isMinifyEnabled = false
+            // Until there is a permanent key. Updates need the same key every time.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+    // The song list is shared with the website.
+    sourceSets["main"].assets.srcDir("../../app/data")
     lint {
         // AGP 8.10 lint can't follow classes compiled by Kotlin 2.4 and flags every Activity.
         disable += "Instantiatable"
@@ -38,9 +48,15 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.media3:media3-exoplayer:1.11.0")
     implementation("androidx.media3:media3-session:1.11.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("io.coil-kt.coil3:coil-compose:3.0.4")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
