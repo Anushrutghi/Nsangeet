@@ -57,6 +57,25 @@ object YouTube : SearchSource {
         return pick.content
     }
 
+    /** A link to the picture of a video, without sound: the song itself keeps playing beside it. */
+    fun videoUrl(videoId: String): String {
+        val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
+        val streams = (info.videoOnlyStreams + info.videoStreams).filter {
+            it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format == MediaFormat.MPEG_4
+        }
+        val small = streams.filter { it.height in 1..480 }.ifEmpty { streams }
+        val pick = small.filter { it.codec.orEmpty().startsWith("avc") }.ifEmpty { small }.maxByOrNull { it.height }
+            ?: throw IOException("No video in $videoId")
+        return pick.content
+    }
+
+    /** The song in a pasted YouTube link. */
+    fun video(id: String): Song {
+        val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$id")
+        val (title, artist) = tidyTitle(info.name, info.uploaderName.orEmpty())
+        return Song("yt-$id", title, artist, "", listOf(id), info.duration.toInt().coerceAtLeast(0))
+    }
+
     override fun page(query: String, kind: Kind, next: Any?): Results {
         val search = ServiceList.YouTube.getSearchExtractor(query, listOf(kind.filter), "")
         val page = if (next == null) {

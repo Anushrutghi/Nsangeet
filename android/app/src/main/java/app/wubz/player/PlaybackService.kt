@@ -241,7 +241,7 @@ class PlaybackService : MediaSessionService() {
                 if (p.isPlaying) {
                     failures = 0
                     if (ticking?.isActive != true) ticking = scope.launch { tick() }
-                    p.currentMediaItem?.toSong()?.let(store::addRecent)
+                    if (settings.history) p.currentMediaItem?.toSong()?.let(store::addRecent)
                 } else if (!p.playWhenReady) {
                     ticking?.cancel()
                     savePlace()

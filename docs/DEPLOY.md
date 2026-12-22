@@ -41,5 +41,6 @@ To check: `apksigner verify --print-certs app-release.apk` must show SHA-256
 `f93a69c090013303fb3ba085eec53187f7bc1c9d6dd3a1113a8a4c223b2b89e2`.
 
 The website offers the app in Settings as `public/wubz.apk`. After a new release build, copy
-`android/app/build/outputs/apk/release/app-release.apk` over it and update the version in
-`app/components/SettingsScreen.tsx`.
+`android/app/build/outputs/apk/release/app-release.apk` over it and put the new
+`versionCode` and `versionName` in `public/app.json`. The website shows that version, and the
+app reads the file to tell people about an update.

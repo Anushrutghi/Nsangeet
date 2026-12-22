@@ -39,4 +39,16 @@ class CatalogTest {
     fun groupsFeaturedSongsUnderTheMainArtist() {
         assertEquals("Sushant KC", Song("a", "t", "Sushant KC ft. Jhuma Limbu", "ne", listOf("v")).mainArtist)
     }
+
+    @Test
+    fun readsListsAndLinks() {
+        assertEquals(listOf(SpotifyTrack("Hello", "Adele", 0), SpotifyTrack("Resham Firiri", "", 0)), parseList("1. Adele - Hello\n\nResham Firiri\n"))
+        assertEquals(
+            listOf(SpotifyTrack("Hello, \"again\"", "Adele", 0)),
+            parseList("Track URI,Track Name,Artist Name(s)\nx,\"Hello, \"\"again\"\"\",Adele\n"),
+        )
+        assertEquals("dQw4w9WgXcQ", youtubeId("https://www.youtube.com/watch?list=x&v=dQw4w9WgXcQ&t=3"))
+        assertEquals("dQw4w9WgXcQ", youtubeId("https://youtu.be/dQw4w9WgXcQ?si=1"))
+        assertEquals(null, youtubeId("sabin rai"))
+    }
 }

@@ -24,7 +24,7 @@ import {
 import Lyrics from "./Lyrics";
 import QueueView from "./QueueView";
 import { Mosaic, allLists } from "./screens";
-import { SleepChoice, SpeedChoice } from "./SettingsScreen";
+import { CrossfadeChoice, SleepChoice, SpeedChoice } from "./SettingsScreen";
 import { AddToPlaylist, Art, Dialog, LikesCtx, share, toast, useActions } from "./ui";
 
 /** Seek slider that follows a deck's clock without re-rendering its parent. */
@@ -132,7 +132,7 @@ export function Transport({
   );
 }
 
-type Pane = "none" | "next" | "lyrics";
+type Pane = "none" | "next" | "lyrics" | "sound";
 type Props = {
   open: boolean;
   deck: DeckState;
@@ -146,6 +146,31 @@ type Props = {
   onVideo: (on: boolean) => void;
   onClose: () => void;
 };
+
+/** The sound YouTube's player lets a website change, and where to get the rest. */
+function SoundPane({ settings }: { settings: Settings }) {
+  return (
+    <div className="pane-list sound-pane">
+      <SpeedChoice value={settings.speed} />
+      <CrossfadeChoice value={settings.crossfade} />
+      <div className="set-row">
+        <div>
+          <b>Volume</b>
+        </div>
+        <Volume value={settings.volume} />
+      </div>
+      <div className="set-row">
+        <div>
+          <b>Bass and equalizer</b>
+          <small>These work in the WUBZ Android app. In a browser, YouTube’s player doesn’t let a website change its bass or treble.</small>
+        </div>
+        <a className="chip" href="/wubz.apk" download="WUBZ.apk">
+          Get the app
+        </a>
+      </div>
+    </div>
+  );
+}
 
 /** Pick another playlist without leaving the player. Nothing changes until you choose how. */
 function Switcher({ playlists, onClose }: { playlists: Playlist[]; onClose: () => void }) {
@@ -256,6 +281,8 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, playli
         <div className="pane">
           {shown === "lyrics" ? (
             <DeckLyrics side={side} active={open} />
+          ) : shown === "sound" ? (
+            <SoundPane settings={settings} />
           ) : (
             <div className="pane-list">
               <QueueView from={from} />
@@ -269,6 +296,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, playli
           [
             ["next", "Up next"],
             ["lyrics", "Lyrics"],
+            ["sound", "Sound"],
           ] as const
         ).map(([id, label]) => (
           <button

@@ -46,3 +46,5 @@ change without notice.
 
 Kotlin, Jetpack Compose and Media3. `PlaybackService.kt` is the player and runs without
 the screen. `Dsp.kt` and `FxProcessor.kt` hold the equalizer and effects.
+`Video.kt` shows a song's video without sound, next to the audio from the service.
+Backups (`Store.kt`, `lib/userdata.ts`) have one format, so they move between the app and the website.

@@ -34,12 +34,15 @@ sleep 10
 ! crashed || fail "The app crashed on launch"
 shot home
 tap Library; shot library
+tap "Import playlist"; shot import
 tap Remix; shot remix
+tap Discover; shot discover
 tap Home
 tap Settings; shot settings
 tap Back
+tap Search
 tap Search 1
-adb shell input text sabin
+adb shell input text komal
 sleep 5; shot search
 adb shell input keyevent KEYCODE_BACK; sleep 1
 tap "More options for Komal Tyo Timro"; shot menu
@@ -49,6 +52,9 @@ echo "screen on:  $(state)"
 # On the Remix tab only the small player shows the song, so this opens the big one.
 tap Remix
 tap "Komal Tyo Timro"; shot player
+tap "Show video" 12; shot video
+tap "Show video"
+tap Sound; shot sound
 tap Lyrics 6; shot lyrics
 tap "Up next"; shot upnext
 adb shell input keyevent KEYCODE_SLEEP

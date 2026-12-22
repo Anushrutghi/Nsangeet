@@ -13,6 +13,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -42,6 +47,12 @@ val BlackPalette = Palette(
 val WhitePalette = Palette(
     false, Color(0xFFFFFFFF), Color(0xFFF3F3F4), Color(0xFFE8E8EA), Color(0xFFDBDBDE),
     Color(0xFF0A0A0B), Color(0xFF626268), Color.White.copy(alpha = 0.8f),
+)
+
+/** The website's typeface. Nepali and Hindi use the phone's own. */
+@OptIn(ExperimentalTextApi::class)
+val DmSans = FontFamily(
+    listOf(400, 500, 700, 900).map { Font(R.font.dm_sans, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it))) },
 )
 
 /** The colors in use. The accent marks what is on or playing. */
