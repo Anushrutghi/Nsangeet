@@ -13,6 +13,7 @@
 * **Playlists.** Create, reorder, sort, share and duplicate. Paste a public Spotify link and it becomes your playlist (first 100 songs), or import a list or CSV file.
 * **Player.** Queue, shuffle, repeat, crossfade, speed, sleep timer, video, lyrics, and playlist switching without leaving the player.
 * **Remix.** Only the best part of each song, mixed non-stop.
+* **Android app.** Download it in Settings. It keeps playing with the screen off.
 * **Settings.** Themes and accent colors, playback, privacy, backup and restore, keyboard shortcuts.
 
 Likes, playlists and history stay on your device. There are no accounts.
