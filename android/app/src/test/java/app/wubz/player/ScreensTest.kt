@@ -5,6 +5,8 @@ import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Binder
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
@@ -366,17 +368,28 @@ class ScreensTest {
 
     @Test
     fun aNewVersionIsOfferedWhenTheAppOpens() {
-        compose.setContent { WubzApp(model, opening = false) }
+        var window by androidx.compose.runtime.mutableIntStateOf(0)
+        compose.setContent { androidx.compose.runtime.key(window) { WubzApp(model, opening = false) } }
         compose.runOnUiThread { model.offer("9.9.9") }
         compose.waitForIdle()
         compose.onNodeWithText("Update now").assertExists()
+        // It stays when Android makes the window again.
+        compose.runOnUiThread { window++ }
+        compose.waitForIdle()
+        compose.onNodeWithText("Update now").assertExists()
         shot("update")
+        // Without the user's OK for installs, nothing is downloaded yet.
+        compose.onNodeWithText("Update now").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Allow").assertExists()
+        assertEquals(Getting.Allow, model.getting)
+        shot("update-allow")
         compose.onNodeWithText("Later").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("New version available").assertExists()
         compose.onNodeWithText("Update").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Update now").assertExists()
+        compose.onNodeWithText("Allow").assertExists()
     }
 
     @Test

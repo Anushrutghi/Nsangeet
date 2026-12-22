@@ -2,6 +2,7 @@ package app.wubz.player
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -24,6 +25,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -171,22 +174,25 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var getting by mutableStateOf<Getting>(Getting.No)
         private set
     internal var checked = 0L
+    private var newestCode = 0L
 
     /** WUBZ came to the front. It can stay in memory for days, so this looks again after a few hours. */
     fun opened() {
+        if (getting == Getting.Allow && getApplication<Application>().packageManager.canRequestPackageInstalls()) return getUpdate()
         if (System.currentTimeMillis() - checked > 6 * 3_600_000L) checkForUpdate()
     }
 
     fun checkForUpdate(tell: Boolean = false) {
         viewModelScope.launch {
             val newest = attempt {
-                YouTube.client.newCall(Request.Builder().url("$SITE/app.json").build()).execute().use { r ->
+                YouTube.client.newCall(Request.Builder().url("${BuildConfig.UPDATES}/app.json").build()).execute().use { r ->
                     if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
                     JSONObject(r.body!!.string())
                 }
             }
             if (newest != null) {
                 checked = System.currentTimeMillis()
+                newestCode = newest.optLong("code")
                 offer(newest.takeIf { it.optLong("code") > PackageInfoCompat.getLongVersionCode(installed) }?.optString("version"))
             }
             if (tell && update == null) say(if (newest == null) "Can’t check right now" else "You have the newest version")
@@ -194,24 +200,35 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun offer(version: String?) {
-        if (version != update && getting !is Getting.Loading) getting = Getting.No
+        if (version != update && getting !is Getting.Loading && getting != Getting.Installing) getting = Getting.No
         update = version
         if (version != null) offering = true
     }
 
-    /** Downloads the new version, then opens Android's installer. */
+    /** Downloads the new version and puts it in place, all from inside the app. */
     fun getUpdate() {
-        if (getting is Getting.Loading) return
-        getting = Getting.Loading(0f)
+        if (getting is Getting.Loading || getting == Getting.Installing) return
         val app = getApplication<Application>()
+        if (!app.packageManager.canRequestPackageInstalls()) {
+            getting = Getting.Allow
+            return
+        }
+        getting = Getting.Loading(0f)
         viewModelScope.launch {
             val file = File(app.cacheDir, "update/wubz.apk")
+            val code = PackageInfoCompat.getLongVersionCode(installed)
             val ok = attempt {
-                download(YouTube.client, "$SITE/wubz.apk", file) { getting = Getting.Loading(it) }
-                versionIn(app, file) > PackageInfoCompat.getLongVersionCode(installed)
+                // Still there from an earlier try: no second download.
+                if (versionIn(app, file) < maxOf(newestCode, code + 1)) download(YouTube.client, "${BuildConfig.UPDATES}/wubz.apk", file) { getting = Getting.Loading(it) }
+                versionIn(app, file) > code
             }
-            getting = if (ok == true) Getting.Ready(file) else Getting.Failed
-            if (ok == true) install(app, file)
+            if (ok != true) return@launch run { getting = Getting.Failed }
+            getting = Getting.Installing
+            installAnswer.value = null
+            if (attempt { install(app, file) } == null) return@launch run { getting = Getting.Failed }
+            // Only a "no" comes back: when it works, Android closes this version.
+            val answer = installAnswer.filterNotNull().first()
+            getting = if (answer == PackageInstaller.STATUS_FAILURE_ABORTED) Getting.Ready(file) else Getting.Failed
         }
     }
 
