@@ -27,10 +27,24 @@ const known = (t: Track) => {
   return TRACK_BY_ID.get(t.id) ?? t;
 };
 
-async function ask(params: Record<string, string>, signal?: AbortSignal): Promise<{ videos: Video[]; error?: Problem }> {
+type Answer = { videos: Video[]; error?: Problem; /** Seconds until asking again makes sense. */ wait?: number };
+/** What was asked before, so going back to a search is instant. */
+const asked = new Map<string, Answer>();
+
+async function ask(params: Record<string, string>, signal?: AbortSignal): Promise<Answer> {
+  // Written the same way every time, so the same search is answered from a cache.
+  if (params.q) params = { ...params, q: params.q.trim().replace(/\s+/g, " ").toLowerCase().slice(0, 100) };
+  const key = params.id ? `id:${params.id}` : `q:${params.q}`;
+  const before = asked.get(key);
+  if (before) return before;
   try {
     const res = await fetch(`/api/youtube?${new URLSearchParams(params)}`, { signal });
-    return (await res.json()) as { videos: Video[]; error?: Problem };
+    const got = (await res.json()) as Answer;
+    if (!got.error) {
+      if (asked.size > 300) asked.clear();
+      asked.set(key, got);
+    }
+    return got;
   } catch (e) {
     if (signal?.aborted) throw e;
     return { videos: [], error: "unreachable" };
@@ -43,10 +57,19 @@ const list = async (params: Record<string, string>, signal?: AbortSignal): Promi
 export const searchYouTube = (q: string, signal?: AbortSignal) => list({ q }, signal);
 export const lookUpVideo = (id: string, signal?: AbortSignal) => list({ id }, signal);
 
+export class SearchError extends Error {
+  constructor(
+    public problem: Problem,
+    public wait = 180,
+  ) {
+    super(problem);
+  }
+}
+
 /** This exact song on YouTube, under its own name, with two more uploads as backup. Null if there is none. */
 export async function findOnYouTube(want: Named): Promise<Track | null> {
-  const { videos, error } = await ask({ q: `${want.artist} ${want.title}`.slice(0, 100), bulk: "" });
-  if (error) throw new Error(error);
+  const { videos, error, wait } = await ask({ q: `${want.artist} ${want.title}`, bulk: "" });
+  if (error) throw new SearchError(error, wait);
   const best = pickVideos(want, videos).slice(0, 3);
   if (!best.length) return null;
   return known({

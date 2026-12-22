@@ -337,8 +337,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         opened = null
     }
 
-    /** Lists whose search is on hold because YouTube can't be reached. */
-    var paused by mutableStateOf<Set<String>>(emptySet())
+    /** Lists whose search is on hold because YouTube can't be reached, and when it goes on. */
+    var paused by mutableStateOf<Map<String, Long>>(emptyMap())
         private set
     private val imports = mutableMapOf<String, Job>()
 
@@ -359,43 +359,99 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun toFind(link: String) = store.playlists.value.find { it.link == link }?.wanted.orEmpty().filter { !it.done }.map { it.track }
 
+    /** Reads the playlist's Spotify link again: new songs come in, found ones stay. */
+    fun updateFromSpotify(list: Collection) {
+        val link = list.link ?: return
+        if (updating) return
+        updating = true
+        viewModelScope.launch {
+            val new = attempt { spotify.read("https://open.spotify.com/$link") }
+            updating = false
+            if (new == null) return@launch say("Can’t reach Spotify right now")
+            val had = list.wanted.map { it.track }.toSet()
+            val more = new.tracks.count { it !in had }
+            store.saveImport(link, new.name, new.tracks)
+            say(if (more == 0) "Already up to date" else "$more new ${if (more == 1) "song" else "songs"} from Spotify")
+            findSongs(link)
+        }
+    }
+
+    var updating by mutableStateOf(false)
+        private set
+
+    private fun found(link: String, track: SpotifyTrack, song: Song?) =
+        store.changeImport(link) { if (it.track == track && !it.done) it.copy(song = song, missing = song == null) else it }
+
     /** Looks for the songs that are left. Goes on by itself after a break in the connection. */
     fun findSongs(link: String) {
         imports[link]?.cancel()
         paused = paused - link
         imports[link] = viewModelScope.launch {
+            // Everything WUBZ has itself, at once and without a search.
+            val open = toFind(link).distinct()
+            val here = withContext(Dispatchers.Default) { open.associateWith { spotify.here(it, catalog.songs) } }
+            if (here.values.any { it != null }) store.changeImport(link) { w -> here[w.track]?.takeIf { !w.done }?.let { w.copy(song = it) } ?: w }
             while (toFind(link).isNotEmpty()) {
                 val left = ArrayDeque(toFind(link).distinct())
-                var stuck = false
+                var wait = 0L
                 List(3) {
                     async {
-                        while (!stuck) {
+                        while (wait == 0L) {
                             val track = left.removeFirstOrNull() ?: break
+                            if (track !in toFind(link)) continue // tapped, and found, in the meantime
                             val answer = findOnce(track)
-                            if (answer == null) stuck = true
-                            else store.changeImport(link) { if (it.track == track && !it.done) it.copy(song = answer.song, missing = answer.song == null) else it }
+                            if (answer.wait > 0) wait = maxOf(wait, answer.wait) else found(link, track, answer.song)
                             delay(300) // too many searches at once make YouTube say no
                         }
                     }
                 }.awaitAll()
-                if (stuck) {
-                    paused = paused + link
-                    delay(3 * 60_000L)
+                if (wait > 0) {
+                    paused = paused + (link to System.currentTimeMillis() + wait)
+                    delay(wait)
                     paused = paused - link
                 }
             }
         }
     }
 
-    private class Answer(val song: Song?)
+    /** The song, or how long to wait before asking again. */
+    private class Answer(val song: Song?, val wait: Long = 0)
 
-    /** Null when YouTube can't be reached, even after trying again. */
-    private suspend fun findOnce(track: SpotifyTrack): Answer? {
-        for (wait in listOf(0L, 1_500L, 4_000L)) {
-            delay(wait)
-            attempt { Answer(spotify.match(track, catalog.songs)) }?.let { return it }
+    private suspend fun findOnce(track: SpotifyTrack): Answer {
+        for (pause in listOf(0L, 1_500L, 4_000L)) {
+            delay(pause)
+            try {
+                return Answer(withContext(Dispatchers.IO) { spotify.match(track, catalog.songs) })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: YouTubeBusy) {
+                return Answer(null, 10 * 60_000L) // it said no: leave it alone for a while
+            } catch (_: Exception) {
+            }
         }
-        return null
+        return Answer(null, 3 * 60_000L)
+    }
+
+    /** The song that was tapped before it was found: it goes before all others, and plays. */
+    var finding by mutableStateOf<SpotifyTrack?>(null)
+        private set
+
+    fun playWanted(list: Collection, track: SpotifyTrack) {
+        val link = list.link ?: return
+        finding = track
+        viewModelScope.launch {
+            val answer = findOnce(track)
+            if (answer.wait == 0L) found(link, track, answer.song)
+            if (finding != track) return@launch // another song was tapped since
+            finding = null
+            val songs = store.playlists.value.find { it.link == link }?.songs.orEmpty()
+            val song = answer.song
+            when {
+                answer.wait > 0 -> say("YouTube isn’t answering. Try again in a few minutes.")
+                song == null -> say("YouTube doesn’t have ${track.title}")
+                else -> play(songs.ifEmpty { listOf(song) }, songs.find { it.id == song.id } ?: song, list.name)
+            }
+        }
     }
 
     fun retryMissing(link: String) {

@@ -604,7 +604,8 @@ fun CollectionScreen(opened: Collection, model: AppModel, morph: String?, onBack
     var editing by rememberSaveable { mutableStateOf(false) }
     var order by rememberSaveable { mutableStateOf(Order.Own) }
     var find by rememberSaveable { mutableStateOf("") }
-    val minutes = list.songs.sumOf { it.duration } / 60
+    val waiting = list.wanted.count { !it.done }
+    val minutes = if (waiting > 0) 0 else list.songs.sumOf { it.duration } / 60
     val word = find.trim().lowercase()
     val shown = list.songs.filter { word in "${it.title} ${it.artist}".lowercase() }.let { l ->
         when (order) {
@@ -626,7 +627,7 @@ fun CollectionScreen(opened: Collection, model: AppModel, morph: String?, onBack
                 if (list.note == "Artist") Cover(list.songs[0], Modifier.morph(morph).size(112.dp).clip(CircleShape)) else Mosaic(list.songs, Modifier.morph(morph).size(112.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(list.name, color = Wubz.Text, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 31.sp)
-                    Text("${list.kind} · ${songCount(list.songs.size)}" + if (minutes > 0) " · $minutes min" else "", color = Wubz.Dim, fontSize = 14.sp)
+                    Text("${list.kind} · ${songCount(list.songs.size + waiting)}" + if (minutes > 0) " · $minutes min" else "", color = Wubz.Dim, fontSize = 14.sp)
                     if (list.about.isNotEmpty()) Text(list.about, color = Wubz.Dim, fontSize = 14.sp)
                 }
             }
@@ -645,6 +646,7 @@ fun CollectionScreen(opened: Collection, model: AppModel, morph: String?, onBack
             }
             Chips {
                 if (mine != null) {
+                    if (mine.fromSpotify) Pill(if (model.updating) "Updating…" else "Update from Spotify") { model.updateFromSpotify(mine) }
                     Pill(if (editing) "Done" else "Edit songs", editing) { editing = !editing; order = Order.Own; find = "" }
                     Pill("Name and description") { actions.sheet { Describe(model, mine) } }
                     Pill("Duplicate") { copy("${list.name} copy") }
@@ -663,6 +665,12 @@ fun CollectionScreen(opened: Collection, model: AppModel, morph: String?, onBack
                 onMove = { a, b -> model.store.setSongs(mine.id, model.store.playlists.value.first { it.id == mine.id }.songs.toMutableList().apply { add(b, removeAt(a)) }) },
                 onRemove = { i -> model.store.setSongs(mine.id, mine.songs.filterIndexed { j, _ -> j != i }) },
             )
+        } else if (mine != null && waiting > 0 && order == Order.Own && word.isEmpty()) {
+            // The whole list as it is on Spotify, also the songs that aren't found yet.
+            itemsIndexed(rowsOf(mine), key = { _, r -> if (r is Song) r.id else "wanted-${(r as IndexedValue<*>).index}" }) { i, r ->
+                if (r is Song) SongRow(r, { actions.play(mine.songs, r, mine.name) }, index = i + 1)
+                else ((r as IndexedValue<*>).value as Wanted).track.let { WantedRow(it, i + 1, model.finding == it) { model.playWanted(mine, it) } }
+            }
         } else songList(shown, list.name, numbered = true)
         val missing = list.wanted.filter { it.missing }.distinctBy { it.track }
         if (mine?.link != null && missing.isNotEmpty()) {
@@ -696,21 +704,52 @@ private fun Describe(model: AppModel, list: Collection) {
     }
 }
 
+/** The list's songs, with those still being looked for (an [IndexedValue] of [Wanted]) at their place between them. */
+internal fun rowsOf(list: Collection): List<Any> {
+    val here = list.songs.map { it.id }.toSet()
+    val after = mutableMapOf<String?, MutableList<Any>>()
+    var last: String? = null
+    val passed = mutableSetOf<String>() // a song that is in the list twice stands where it came first
+    for (w in list.wanted.withIndex()) {
+        val id = w.value.song?.id
+        if (id != null && id in here) {
+            if (passed.add(id)) last = id
+        } else if (!w.value.done) after.getOrPut(last) { mutableListOf() } += w
+    }
+    return after[null].orEmpty() + list.songs.flatMap { listOf<Any>(it) + after[it.id].orEmpty() }
+}
+
+/** A song of the pasted list that isn't found yet. A tap finds it first and plays it. */
+@Composable
+private fun WantedRow(track: SpotifyTrack, index: Int, busy: Boolean, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clickable(enabled = !busy, onClick = onClick).padding(16.dp, 7.dp),
+    Arrangement.spacedBy(12.dp),
+    Alignment.CenterVertically,
+) {
+    Text("$index", Modifier.width(22.dp), Wubz.Dim, fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 1)
+    Box(Modifier.size(50.dp).clip(Wubz.Corner).background(Wubz.Raised))
+    Column(Modifier.weight(1f)) {
+        OneLine(track.title, Wubz.Dim, weight = FontWeight.Medium)
+        OneLine(if (busy) "Finding it…" else track.artist, Wubz.Dim, 13)
+    }
+}
+
 /** How far an import is. */
 @Composable
 private fun ImportProgress(model: AppModel, list: Collection) {
     val done = list.wanted.count { it.done }
-    val paused = list.link in model.paused
+    val until = model.paused[list.link]
+    val context = LocalContext.current
     Column(Modifier.fillMaxWidth().padding(16.dp, 12.dp), Arrangement.spacedBy(8.dp)) {
         Text(
-            if (paused) "YouTube isn’t answering. This goes on by itself in a few minutes. $done of ${list.wanted.size} done."
-            else "Finding songs: $done of ${list.wanted.size} done.",
+            if (until != null) "YouTube asked WUBZ to wait. It goes on by itself at ${android.text.format.DateFormat.getTimeFormat(context).format(until)}. $done of ${list.wanted.size} done."
+            else "Getting the songs ready: $done of ${list.wanted.size} done.",
             color = Wubz.Dim, fontSize = 15.sp,
         )
         Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Wubz.Raised)) {
             Box(Modifier.fillMaxWidth(done.toFloat() / list.wanted.size).height(6.dp).background(Wubz.Highlight))
         }
-        if (paused) Pill("Try again") { model.findSongs(list.link!!) }
+        if (until != null) Pill("Try again") { model.findSongs(list.link!!) }
     }
 }
 

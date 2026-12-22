@@ -10,6 +10,13 @@ import type { Video } from "../../lib/match";
 const KEY = process.env.YOUTUBE_API_KEY;
 const DAY = 864e5;
 const cache = new Map<string, { at: number; videos: Video[] }>();
+/** Searches under way: two people asking for the same song share one. */
+const asking = new Map<string, Promise<Video[]>>();
+
+// The hosting network keeps good answers for everyone, so a song that anyone looked
+// for this week costs YouTube nothing. "Nothing found" is asked again sooner.
+const answer = (videos: Video[]) =>
+  Response.json({ videos }, { headers: { "Cache-Control": `public, max-age=3600, s-maxage=${videos.length ? 604800 : 3600}` } });
 
 // Enough for one person importing a playlist, not for a script draining the server.
 const LIMIT = 240;
@@ -128,26 +135,34 @@ async function one(id: string): Promise<Video[]> {
   return [{ id, title: d.title, channel: d.author_name, duration: null }];
 }
 
-const fail = (error: string, status: number) => Response.json({ error, videos: [] }, { status });
+const fail = (error: string, status: number, wait?: number) =>
+  Response.json({ error, videos: [], ...(wait ? { wait } : {}) }, { status, headers: { "Cache-Control": "no-store", ...(wait ? { "Retry-After": `${wait}` } : {}) } });
 
 export async function GET(request: Request) {
   const p = new URL(request.url).searchParams;
 
   const id = p.get("id");
-  const q = (p.get("q") ?? "").trim().toLowerCase().slice(0, 100);
+  const q = (p.get("q") ?? "").trim().replace(/\s+/g, " ").toLowerCase().slice(0, 100);
   if (id ? !/^[\w-]{11}$/.test(id) : q.length < 2) return fail("bad-request", 400);
 
   const at = id ? `id:${id}` : `q:${q}`;
   const hit = cache.get(at);
-  if (hit && Date.now() - hit.at < DAY) return Response.json({ videos: hit.videos });
+  if (hit && Date.now() - hit.at < DAY) return answer(hit.videos);
   if (tooMany(request.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "local")) return fail("slow-down", 429);
 
   try {
-    const videos = id ? await one(id) : await search(q, p.has("bulk"));
+    let job = asking.get(at);
+    if (!job) {
+      job = id ? one(id) : search(q, p.has("bulk"));
+      asking.set(at, job);
+      const done = () => asking.delete(at);
+      job.then(done, done);
+    }
+    const videos = await job;
     if (cache.size > 2000) cache.clear();
     cache.set(at, { at: Date.now(), videos });
-    return Response.json({ videos });
+    return answer(videos);
   } catch (e) {
-    return e instanceof Busy ? fail("busy", 503) : fail("unreachable", 502);
+    return e instanceof Busy ? fail("busy", 503, Math.max(20, Math.ceil((restUntil - Date.now()) / 1000))) : fail("unreachable", 502);
   }
 }

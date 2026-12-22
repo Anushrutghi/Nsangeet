@@ -487,6 +487,34 @@ h2 {
   min-width: 0;
   padding: 7px 0;
 }
+.pending {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 0;
+  text-align: left;
+  border-radius: var(--radius);
+}
+.pending .pending-art {
+  flex: none;
+  width: var(--row);
+  aspect-ratio: 1;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.pending .row-title {
+  color: var(--dim);
+}
+.pending.busy .pending-art {
+  animation: pending 0.9s ease-in-out infinite alternate;
+}
+@keyframes pending {
+  to {
+    background: var(--surface);
+  }
+}
 .row-idx {
   width: 24px;
   text-align: center;

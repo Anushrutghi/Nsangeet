@@ -31,6 +31,9 @@ fun interface SearchSource {
     fun page(query: String, kind: Kind, next: Any?): Results
 }
 
+/** YouTube asked for a break. Asking on would only make it longer. */
+class YouTubeBusy : IOException("YouTube is limiting searches")
+
 /** Everything WUBZ asks YouTube for. All of it blocks: call it off the main thread. */
 object YouTube : SearchSource {
     val client: OkHttpClient = OkHttpClient.Builder()
@@ -76,7 +79,19 @@ object YouTube : SearchSource {
         return Song("yt-$id", title, artist, "", listOf(id), info.duration.toInt().coerceAtLeast(0))
     }
 
+    /** First pages of the last searches, so going back to one is instant and asks nothing. */
+    private val before = object : LinkedHashMap<Pair<String, Kind>, Pair<Long, Results>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<Pair<String, Kind>, Pair<Long, Results>>) = size > 200
+    }
+
     override fun page(query: String, kind: Kind, next: Any?): Results {
+        if (next != null) return ask(query, kind, next)
+        val key = query.trim().lowercase() to kind
+        synchronized(before) { before[key] }?.let { (at, results) -> if (System.currentTimeMillis() - at < 3_600_000) return results }
+        return ask(query, kind, null).also { if (it.songs.isNotEmpty()) synchronized(before) { before[key] = System.currentTimeMillis() to it } }
+    }
+
+    private fun ask(query: String, kind: Kind, next: Any?): Results {
         val search = ServiceList.YouTube.getSearchExtractor(query, listOf(kind.filter), "")
         val page = if (next == null) {
             search.fetchPage()
@@ -154,6 +169,7 @@ private class HttpDownloader(private val client: OkHttpClient) : Downloader() {
             values.forEach { builder.addHeader(name, it) }
         }
         client.newCall(builder.build()).execute().use { r ->
+            if (r.code == 429 || r.code == 403 && "/search" in r.request.url.encodedPath) throw YouTubeBusy()
             return Response(r.code, r.message, r.headers.toMultimap(), r.body!!.string(), r.request.url.toString())
         }
     }

@@ -2,11 +2,11 @@
 
 import { useState } from "react";
 import { CATALOG, type Track } from "../lib/catalog";
-import { chooseSong, retryMissing, runImport, useImports } from "../lib/importer";
+import { chooseSong, findNow, retryMissing, runImport, useImports } from "../lib/importer";
 import { searchYouTube } from "../lib/outside";
-import type { Playlist, Wanted } from "../lib/userdata";
+import { tracksOf, userStore, type Playlist, type Wanted } from "../lib/userdata";
 import { SearchNavIcon } from "./icons";
-import { Art, Dialog, SectionHead } from "./ui";
+import { Art, Dialog, SectionHead, toast, useActions } from "./ui";
 
 /** Pick the song yourself when it wasn't found. */
 function Choose({ want, onPick, onClose }: { want: Wanted; onPick: (t: Track) => void; onClose: () => void }) {
@@ -59,8 +59,11 @@ export function ImportProgress({ list }: { list: Playlist }) {
   return (
     <div className="importing" role="status">
       <p>
-        {state === "stuck" ? "YouTube isn’t answering. This goes on by itself in a few minutes." : "Finding songs:"} {done} of {wanted.length} done.
-        {state === "stuck" && (
+        {typeof state === "number"
+          ? `YouTube asked WUBZ to wait. It goes on by itself at ${new Date(state).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`
+          : "Getting the songs ready:"}{" "}
+        {done} of {wanted.length} done.
+        {typeof state === "number" && (
           <button type="button" className="chip" onClick={() => void runImport(list.id)}>
             Try again
           </button>
@@ -68,6 +71,33 @@ export function ImportProgress({ list }: { list: Playlist }) {
       </p>
       <progress max={wanted.length} value={done} aria-label="Songs found" />
     </div>
+  );
+}
+
+/** A song of the pasted list that isn't found yet. A tap finds it first and plays it. */
+export function PendingRow({ list, want, at, index }: { list: Playlist; want: Wanted; at: number; index: number }) {
+  const a = useActions();
+  const [busy, setBusy] = useState(false);
+  const play = async () => {
+    setBusy(true);
+    try {
+      const t = await findNow(list.id, at);
+      if (t) a.play(tracksOf(userStore.get().playlists.find((p) => p.id === list.id)?.trackIds ?? [t.id]), t, list.name);
+      else toast(`YouTube doesn’t have ${want.title}`);
+    } catch {
+      toast("YouTube isn’t answering. Try again in a few minutes.");
+    }
+    setBusy(false);
+  };
+  return (
+    <button type="button" className={`pending ${busy ? "busy" : ""}`} disabled={busy} onClick={() => void play()}>
+      <span className="row-idx">{index}</span>
+      <span className="pending-art" />
+      <span className="row-text">
+        <span className="row-title">{want.title}</span>
+        <span className="row-sub">{busy ? "Finding it…" : want.artist || "Unknown artist"}</span>
+      </span>
+    </button>
   );
 }
 
