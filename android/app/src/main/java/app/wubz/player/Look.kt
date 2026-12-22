@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -30,6 +31,10 @@ class Palette(
     val edge: Color,
 )
 
+val MidnightPalette = Palette(
+    true, Color(0xFF080B14), Color(0xFF101525), Color(0xFF1C2338), Color(0xFF2A3350),
+    Color(0xFFF8FAFC), Color(0xFF9CA3AF), Color.White.copy(alpha = 0.1f),
+)
 val BlackPalette = Palette(
     true, Color(0xFF0A0A0B), Color(0xFF161617), Color(0xFF242426), Color(0xFF2E2E31),
     Color(0xFFF6F6F6), Color(0xFFA3A3A8), Color.White.copy(alpha = 0.16f),
@@ -39,14 +44,20 @@ val WhitePalette = Palette(
     Color(0xFF0A0A0B), Color(0xFF626268), Color.White.copy(alpha = 0.8f),
 )
 
-/** The colors in use: only black, white and gray, so the covers bring the color. */
+/** The colors in use. The accent marks what is on or playing. */
 object Wubz {
-    var palette by mutableStateOf(BlackPalette)
+    var palette by mutableStateOf(MidnightPalette)
+    var accent by mutableStateOf(Accent.Lime)
     val Background get() = palette.background
     val Surface get() = palette.surface
     val Raised get() = palette.raised
     val Line get() = palette.line
     val Text get() = palette.text
+    val Highlight get() = accent.color?.let { Color(it) } ?: Text
+    /** Text and icons on top of the accent. */
+    val OnAccent get() = if (accent.color == null) Background else Color(0xFF080B14)
+    /** The accent, dark enough to read as text on a white screen. */
+    val AccentText get() = if (palette.dark || accent.color == null) Highlight else lerp(Highlight, Color.Black, 0.5f)
     val Dim get() = palette.dim
     val Corner = RoundedCornerShape(12.dp)
     val Panel = RoundedCornerShape(26.dp)

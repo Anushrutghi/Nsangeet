@@ -72,7 +72,13 @@ fun plays(views: Long): String {
 }
 
 /** A list of songs with a page of its own: a playlist or an artist. */
-data class Collection(val name: String, val songs: List<Song>)
+data class Collection(
+    val name: String,
+    val songs: List<Song>,
+    /** The Spotify list it came from, and what became of each of its songs. */
+    val link: String? = null,
+    val wanted: List<Wanted> = emptyList(),
+)
 
 /** The songs that ship with the app, from the same files the website uses. */
 class Catalog(catalogJson: String, playlistsJson: String) {

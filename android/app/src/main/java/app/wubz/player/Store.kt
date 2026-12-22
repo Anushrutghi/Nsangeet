@@ -44,6 +44,30 @@ class Store private constructor(context: Context) {
         writePlaylists()
     }
 
+    /** Saves a Spotify list. The same link again updates the playlist and keeps what was found. */
+    fun saveImport(link: String, name: String, tracks: List<SpotifyTrack>) {
+        val old = _playlists.value.find { it.link == link }
+        val others = _playlists.value.filter { it !== old }
+        val known = old?.wanted.orEmpty().filter { it.song != null }.associateBy { it.track }
+        val wanted = tracks.map { known[it] ?: Wanted(it) }
+        var free = old?.name ?: name
+        var n = 2
+        while (others.any { it.name == free }) free = "$name ${n++}"
+        _playlists.value = listOf(Collection(free, songsOf(wanted), link, wanted)) + others
+        writePlaylists()
+    }
+
+    fun changeImport(link: String, change: (Wanted) -> Wanted) {
+        _playlists.value = _playlists.value.map { list ->
+            if (list.link != link) return@map list
+            val wanted = list.wanted.map(change)
+            list.copy(songs = songsOf(wanted), wanted = wanted)
+        }
+        writePlaylists()
+    }
+
+    private fun songsOf(wanted: List<Wanted>) = wanted.mapNotNull { it.song }.distinctBy { it.id }
+
     fun removePlaylist(name: String) {
         _playlists.value = _playlists.value.filter { it.name != name }
         writePlaylists()
@@ -92,13 +116,32 @@ class Store private constructor(context: Context) {
 
     companion object {
         private fun playlistsToJson(lists: List<Collection>) = JSONArray(
-            lists.map { JSONObject().put("name", it.name).put("songs", JSONArray(Song.listToJson(it.songs))) },
+            lists.map { list ->
+                val o = JSONObject().put("name", list.name).put("songs", JSONArray(Song.listToJson(list.songs)))
+                if (list.link != null) {
+                    o.put("link", list.link).put("wanted", JSONArray(list.wanted.map { w ->
+                        JSONObject().put("title", w.track.title).put("artist", w.track.artist).put("seconds", w.track.seconds)
+                            .put("id", w.song?.id).put("missing", w.missing)
+                    }))
+                }
+                o
+            },
         )
 
         private fun playlistsFromJson(a: JSONArray) = List(a.length()) {
             val o = a.getJSONObject(it)
-            Collection(o.getString("name"), Song.listFromJson(o.getJSONArray("songs").toString()))
-        }.filter { it.songs.isNotEmpty() }
+            val songs = Song.listFromJson(o.getJSONArray("songs").toString())
+            val byId = songs.associateBy { it.id }
+            val wanted = o.optJSONArray("wanted")
+            Collection(o.getString("name"), songs, if (o.isNull("link")) null else o.getString("link"), List(wanted?.length() ?: 0) { i ->
+                val w = wanted!!.getJSONObject(i)
+                Wanted(
+                    SpotifyTrack(w.getString("title"), w.optString("artist"), w.optInt("seconds")),
+                    if (w.isNull("id")) null else byId[w.getString("id")],
+                    w.optBoolean("missing"),
+                )
+            })
+        }.filter { it.songs.isNotEmpty() || it.wanted.isNotEmpty() }
 
         @Volatile
         private var instance: Store? = null
