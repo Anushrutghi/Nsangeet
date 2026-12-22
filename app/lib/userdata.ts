@@ -3,6 +3,10 @@
 // and the browser hydrate cleanly.
 
 import { TRACK_BY_ID, type Track } from "./catalog";
+import type { Named } from "./match";
+
+/** A song an imported playlist asks for. `id` once found; `missing` if looked for in vain. */
+export type Wanted = Named & { id?: string; missing?: boolean };
 
 export type Playlist = {
   id: string;
@@ -13,6 +17,8 @@ export type Playlist = {
   /** Set for imported playlists. */
   from?: "spotify" | "list";
   link?: string;
+  /** The songs as they were imported, in order. */
+  wanted?: Wanted[];
 };
 
 export type Play = { id: string; at: number };
@@ -112,10 +118,13 @@ function read(raw: unknown): UserData {
         createdAt: Number(p.createdAt) || Date.now(),
         ...(p.from === "spotify" || p.from === "list" ? { from: p.from } : {}),
         ...(typeof p.link === "string" && p.link.startsWith("https://open.spotify.com/") ? { link: p.link } : {}),
+        ...(Array.isArray(p.wanted) ? { wanted: p.wanted.filter(isWanted) } : {}),
       })),
     settings: settings as Settings,
   };
 }
+
+const isWanted = (w: Wanted) => typeof w?.title === "string" && typeof w?.artist === "string";
 
 const know = (tracks: Track[]) => tracks.forEach((t) => TRACK_BY_ID.has(t.id) || TRACK_BY_ID.set(t.id, t));
 
@@ -217,7 +226,7 @@ export const LOOK_SCRIPT = `try{var s=(JSON.parse(localStorage.getItem("${USER_K
 
 // ---------- playlists ----------
 
-export function createPlaylist(name: string, trackIds: string[] = [], extra: Pick<Playlist, "from" | "link"> = {}) {
+export function createPlaylist(name: string, trackIds: string[] = [], extra: Pick<Playlist, "from" | "link" | "wanted"> = {}) {
   load();
   const p: Playlist = {
     id: crypto.randomUUID?.() ?? `p${Date.now().toString(36)}`,
@@ -231,7 +240,7 @@ export function createPlaylist(name: string, trackIds: string[] = [], extra: Pic
   return p;
 }
 
-export function editPlaylist(id: string, patch: Partial<Pick<Playlist, "name" | "about" | "trackIds">>) {
+export function editPlaylist(id: string, patch: Partial<Pick<Playlist, "name" | "about" | "trackIds" | "wanted">>) {
   load();
   commit({
     playlists: data.playlists.map((p) => (p.id === id ? { ...p, ...patch } : p)),

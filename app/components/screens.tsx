@@ -18,6 +18,7 @@ import { go } from "../lib/nav";
 import { madeForYou, radio } from "../lib/similar";
 import { createPlaylist, deletePlaylist, editPlaylist, toggleLike, tracksOf, type Playlist, type UserData } from "../lib/userdata";
 import { BackIcon, ClockIcon, HeartIcon, ImportIcon, PlayIcon, PlusIcon, RadioIcon, SearchNavIcon, SettingsIcon, ShareIcon, TrashIcon } from "./icons";
+import { ImportMissing, ImportProgress } from "./ImportStatus";
 import { Art, Dialog, NameForm, NowCtx, PlayRow, SectionHead, SortableRows, TrackCard, TrackRow, seeded, share, toast, useActions } from "./ui";
 
 // ---------- shared pieces ----------
@@ -439,7 +440,8 @@ function PlaylistPage({ list }: { list: AnyList }) {
           </>
         )}
       </div>
-      {!tracks.length && <p className="empty">Nothing here yet. Open the menu on any song and choose “Add to playlist”.</p>}
+      {mine && <ImportProgress list={mine} />}
+      {!tracks.length && !mine?.wanted && <p className="empty">Nothing here yet. Open the menu on any song and choose “Add to playlist”.</p>}
       {editing && mine ? (
         <SortableRows tracks={tracks} from={list.name} onChange={(t) => editPlaylist(mine.id, { trackIds: t.map((x) => x.id) })} />
       ) : (
@@ -449,6 +451,7 @@ function PlaylistPage({ list }: { list: AnyList }) {
           ))}
         </div>
       )}
+      {mine && <ImportMissing list={mine} />}
       {asking === "rename" && mine && (
         <Dialog title="Name and description" onClose={() => setAsking(null)}>
           <textarea

@@ -9,8 +9,8 @@
 ## Features
 
 * **Home and Discover.** The 100 most played songs, Nepali, Hindi and global hits, hidden gems, artist and song radio, and picks based on what you play.
-* **Search.** Songs, artists and playlists on WUBZ, plus YouTube when a key is set. Paste any YouTube link to play it.
-* **Playlists.** Create, reorder, sort, share and duplicate. Import your own from Spotify, or from a pasted list or CSV file.
+* **Search.** Songs, artists and playlists on WUBZ, plus YouTube. Paste any YouTube link to play it.
+* **Playlists.** Create, reorder, sort, share and duplicate. Paste a public Spotify link and it becomes your playlist (first 100 songs), or import a list or CSV file.
 * **Player.** Queue, shuffle, repeat, crossfade, speed, sleep timer, video, lyrics, and playlist switching without leaving the player.
 * **Remix.** Only the best part of each song, mixed non-stop.
 * **Settings.** Themes and accent colors, playback, privacy, backup and restore, keyboard shortcuts.

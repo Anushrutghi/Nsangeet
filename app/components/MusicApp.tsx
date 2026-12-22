@@ -4,6 +4,7 @@ import Image from "next/image";
 import { Activity, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ARTIST_BY_NAME, primaryArtist, thumb, type Track } from "../lib/catalog";
 import { getEngine, useEngine } from "../lib/engine";
+import { resumeImports } from "../lib/importer";
 import { fromYouTube } from "../lib/outside";
 import { go, usePath } from "../lib/nav";
 import { radio } from "../lib/similar";
@@ -98,6 +99,7 @@ export default function MusicApp({ path: first }: { path: string }) {
     if (!hostA.current || !hostB.current) return;
     engine.start([hostA.current.firstElementChild as HTMLElement, hostB.current.firstElementChild as HTMLElement]);
     applyLook();
+    resumeImports();
   }, [engine]);
 
   // Settings that the player follows.

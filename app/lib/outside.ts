@@ -1,57 +1,62 @@
 // Music from outside the catalog: YouTube videos and Spotify playlists.
 
-import type { Video } from "../api/youtube/route";
 import { TRACK_BY_ID, type Track } from "./catalog";
-import type { Named } from "./match";
+import { pickVideos, type Named, type Video } from "./match";
 import { registerTracks } from "./userdata";
 
 // ---------- YouTube ----------
 
-export type Found = { tracks: Track[]; error?: "not-configured" | "quota" | "slow-down" | "unreachable" };
+export type Problem = "slow-down" | "busy" | "unreachable";
+export type Found = { tracks: Track[]; error?: Problem };
 
 export const fromYouTube = (t: Track) => t.id.startsWith("yt-");
 
-function toTrack(v: Video): Track {
-  const id = `yt-${v.id}`;
-  return (
-    TRACK_BY_ID.get(id) ?? {
-      id,
-      title: v.title,
-      artist: v.channel.replace(/ - Topic$/, ""),
-      lang: "en",
-      videoIds: [v.id],
-      duration: v.duration,
-      lrclibId: null,
-      synced: false,
-      sync: "none",
-    }
-  );
-}
+const toTrack = (v: Video): Track => ({
+  id: `yt-${v.id}`,
+  title: v.title,
+  artist: v.channel.replace(/ - Topic$/, ""),
+  lang: "en",
+  videoIds: [v.id],
+  duration: v.duration,
+  lrclibId: null,
+  synced: false,
+  sync: "none",
+});
+const known = (t: Track) => {
+  registerTracks([t]);
+  return TRACK_BY_ID.get(t.id) ?? t;
+};
 
-async function ask(params: Record<string, string>, signal?: AbortSignal): Promise<Found> {
+async function ask(params: Record<string, string>, signal?: AbortSignal): Promise<{ videos: Video[]; error?: Problem }> {
   try {
     const res = await fetch(`/api/youtube?${new URLSearchParams(params)}`, { signal });
-    const d = (await res.json()) as { videos: Video[]; error?: Found["error"] };
-    const tracks = d.videos.map(toTrack);
-    registerTracks(tracks);
-    return { tracks, error: d.error };
+    return (await res.json()) as { videos: Video[]; error?: Problem };
   } catch (e) {
     if (signal?.aborted) throw e;
-    return { tracks: [], error: "unreachable" };
+    return { videos: [], error: "unreachable" };
   }
 }
-export const searchYouTube = (q: string, signal?: AbortSignal) => ask({ q }, signal);
-export const lookUpVideo = (id: string, signal?: AbortSignal) => ask({ id }, signal);
+const list = async (params: Record<string, string>, signal?: AbortSignal): Promise<Found> => {
+  const { videos, error } = await ask(params, signal);
+  return { tracks: videos.map((v) => known(toTrack(v))), error };
+};
+export const searchYouTube = (q: string, signal?: AbortSignal) => list({ q }, signal);
+export const lookUpVideo = (id: string, signal?: AbortSignal) => list({ id }, signal);
 
-let ready: Promise<boolean> | null = null;
-export const youTubeReady = () =>
-  (ready ??= fetch("/api/youtube?status")
-    .then((r) => r.json() as Promise<{ search: boolean }>)
-    .then((d) => d.search)
-    .catch(() => {
-      ready = null;
-      return false;
-    }));
+/** This exact song on YouTube, under its own name, with two more uploads as backup. Null if there is none. */
+export async function findOnYouTube(want: Named): Promise<Track | null> {
+  const { videos, error } = await ask({ q: `${want.artist} ${want.title}`.slice(0, 100), bulk: "" });
+  if (error) throw new Error(error);
+  const best = pickVideos(want, videos).slice(0, 3);
+  if (!best.length) return null;
+  return known({
+    ...toTrack(best[0]),
+    title: want.title,
+    artist: want.artist || best[0].channel,
+    videoIds: best.map((v) => v.id),
+    sync: "approx", // the name is clean, so lyrics can be looked up
+  });
+}
 
 // ---------- Spotify (official API; sign-in with PKCE, so there is no secret) ----------
 // Spotify only shares the songs of playlists that the signed-in person owns.

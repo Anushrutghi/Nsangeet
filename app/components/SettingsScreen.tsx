@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { getEngine, useEngine } from "../lib/engine";
-import { spotifyReady, youTubeReady } from "../lib/outside";
 import { go } from "../lib/nav";
 import { backup, clearHistory, clearSearches, restore, setSettings, type Settings, type UserData } from "../lib/userdata";
 import { Dialog, toast } from "./ui";
@@ -106,11 +105,7 @@ const ACCENTS: [Settings["accent"], string][] = [
 
 export default function SettingsScreen({ user }: { user: UserData }) {
   const s = user.settings;
-  const [youtube, setYouTube] = useState<boolean | null>(null);
   const [clearing, setClearing] = useState(false);
-  useEffect(() => {
-    void youTubeReady().then(setYouTube);
-  }, []);
 
   const save = () => {
     const a = document.createElement("a");
@@ -196,8 +191,8 @@ export default function SettingsScreen({ user }: { user: UserData }) {
 
       <section>
         <h2>Connected services</h2>
-        <Row title="YouTube" note={youtube == null ? "Checking…" : youtube ? "Plays songs and searches for more" : "Plays songs. Search needs a YouTube API key on the server."} />
-        <Row title="Spotify" note={spotifyReady ? "Ready to import playlists you own" : "Sign-in needs a Spotify client ID. Importing a list works without it."}>
+        <Row title="YouTube" note="Plays songs and finds more of them" />
+        <Row title="Spotify" note="Paste a public playlist link and it becomes your own playlist">
           <button type="button" className="chip" onClick={() => go("/import/spotify")}>
             Import
           </button>
