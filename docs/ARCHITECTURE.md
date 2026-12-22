@@ -42,9 +42,15 @@ song, or `{ error }`: `bad-link`, `not-found`, `empty` or `unreachable`. It read
 public embed page, which holds at most 100 songs. The page is not an official API and can
 change without notice.
 
+## Movement
+
+`lib/morph.ts` wraps page changes and the opening player in the browser's view transitions, so a
+cover grows into its page. The Android app does the same with shared elements (`Modifier.morph`).
+
 ## Android app (`android/`)
 
 Kotlin, Jetpack Compose and Media3. `PlaybackService.kt` is the player and runs without
-the screen. `Dsp.kt` and `FxProcessor.kt` hold the equalizer and effects.
+the screen. `Dsp.kt` and `FxProcessor.kt` hold the equalizer and effects, and
+`Settings.kt` keeps one sound for every song plus the songs that have their own.
 `Video.kt` shows a song's video without sound, next to the audio from the service.
 Backups (`Store.kt`, `lib/userdata.ts`) have one format, so they move between the app and the website.

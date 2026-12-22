@@ -115,8 +115,8 @@ private fun LazyListScope.artistStrip(artists: List<Collection>, title: String =
         Heading(title)
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(artists, key = { it.name }) { a ->
-                Column(Modifier.width(112.dp).clickable { open(Page.Songs(a)) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Cover(a.songs[0], Modifier.size(112.dp).clip(CircleShape))
+                Column(Modifier.width(112.dp).clickable { open(Page.Songs(a, "$title:${a.name}")) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Cover(a.songs[0], Modifier.morph("$title:${a.name}").size(112.dp).clip(CircleShape))
                     OneLine(a.name, size = 14, weight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp))
                     OneLine(songCount(a.songs.size), Wubz.Dim, 12, modifier = Modifier.padding(top = 2.dp))
                 }
@@ -179,7 +179,7 @@ fun HomeScreen(model: AppModel, onSearch: () -> Unit) {
                     iconTile("Liked songs", Icons.Heart) { open(Page.Liked) },
                     iconTile("History", Icons.Clock) { open(Page.History) },
                     iconTile("Import playlist", Icons.Import) { open(Page.Import) },
-                ) + (saved + model.catalog.playlists).take(3).map { p -> TileInfo(p.name, { open(Page.Songs(p)) }) { Mosaic(p.songs) } },
+                ) + (saved + model.catalog.playlists).take(3).map { p -> TileInfo(p.name, { open(Page.Songs(p, "tile:${p.id}${p.name}")) }) { Mosaic(p.songs, Modifier.morph("tile:${p.id}${p.name}")) } },
             )
         }
         carousel("Continue listening", recents.take(20))
@@ -373,7 +373,7 @@ private fun Results(model: AppModel, show: Show) {
         if (lists.isNotEmpty()) item {
             Heading("Playlists")
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(lists) { p -> ListCard(p, Modifier.width(150.dp)) { used { actions.open(Page.Songs(p)) } } }
+                items(lists) { p -> "found:${p.id}${p.name}".let { key -> ListCard(p, Modifier.width(150.dp), key) { used { actions.open(Page.Songs(p, key)) } } } }
             }
         }
         if (songs.isNotEmpty()) {
@@ -409,9 +409,9 @@ private fun Results(model: AppModel, show: Show) {
 // ---------- Library ----------
 
 @Composable
-private fun ListCard(list: Collection, modifier: Modifier, onClick: () -> Unit) {
+private fun ListCard(list: Collection, modifier: Modifier, morph: String, onClick: () -> Unit) {
     Column(modifier.clip(Wubz.Corner).clickable(onClick = onClick)) {
-        Mosaic(list.songs, Modifier.fillMaxWidth())
+        Mosaic(list.songs, Modifier.morph(morph).fillMaxWidth())
         OneLine(list.name, size = 14, weight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp))
         OneLine("${list.kind} · ${songCount(list.songs.size)}", Wubz.Dim, 13, modifier = Modifier.padding(top = 2.dp))
     }
@@ -445,7 +445,7 @@ fun LibraryScreen(model: AppModel) {
         items((listOf<Collection?>(null) + lists).chunked(2)) { pair ->
             Row(Modifier.padding(16.dp, 0.dp, 16.dp, 18.dp), Arrangement.spacedBy(14.dp)) {
                 for (p in pair) {
-                    if (p != null) ListCard(p, Modifier.weight(1f)) { actions.open(Page.Songs(p)) }
+                    if (p != null) "card:${p.id}${p.name}".let { key -> ListCard(p, Modifier.weight(1f), key) { actions.open(Page.Songs(p, key)) } }
                     else Column(Modifier.weight(1f).clip(Wubz.Corner).clickable {
                         actions.sheet {
                             SheetTitle("New playlist")
@@ -594,7 +594,7 @@ fun ImportScreen(model: AppModel, onBack: () -> Unit) {
 private enum class Order(val label: String) { Own("Playlist order"), Title("Title"), Artist("Artist"), Plays("Most played") }
 
 @Composable
-fun CollectionScreen(opened: Collection, model: AppModel, onBack: () -> Unit) {
+fun CollectionScreen(opened: Collection, model: AppModel, morph: String?, onBack: () -> Unit) {
     val saved by model.store.playlists.collectAsStateWithLifecycle()
     val actions = LocalSongs.current
     val context = LocalContext.current
@@ -623,7 +623,7 @@ fun CollectionScreen(opened: Collection, model: AppModel, onBack: () -> Unit) {
         item {
             Box(Modifier.padding(4.dp, 4.dp, 4.dp, 0.dp)) { IconAction(Icons.Back, "Back", onClick = onBack) }
             Row(Modifier.padding(16.dp, 6.dp), Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
-                if (list.note == "Artist") Cover(list.songs[0], Modifier.size(112.dp).clip(CircleShape)) else Mosaic(list.songs, Modifier.size(112.dp))
+                if (list.note == "Artist") Cover(list.songs[0], Modifier.morph(morph).size(112.dp).clip(CircleShape)) else Mosaic(list.songs, Modifier.morph(morph).size(112.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(list.name, color = Wubz.Text, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 31.sp)
                     Text("${list.kind} · ${songCount(list.songs.size)}" + if (minutes > 0) " · $minutes min" else "", color = Wubz.Dim, fontSize = 14.sp)
