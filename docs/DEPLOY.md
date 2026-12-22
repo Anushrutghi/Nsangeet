@@ -43,5 +43,6 @@ To check: `apksigner verify --print-certs app-release.apk` must show SHA-256
 The website offers the app in Settings as `public/wubz.apk`. After a new release build, copy
 `android/app/build/outputs/apk/release/app-release.apk` over it and put the new
 `versionCode` and `versionName` in `public/app.json`. The website shows that version, and the
-app reads the file each time it opens, offers the update, downloads it and opens Android's
-installer. (0.4.0 and 0.5.0 open the download in the browser instead; 0.3.0 and older don't check.)
+app reads the file each time it opens, offers the update, downloads it and
+puts it in place. Android 12 and newer ask nothing after the user allowed it once; older versions
+ask each time. (0.5.2 opens Android's installer; 0.4.0 and 0.5.0 open the download in the browser instead; 0.3.0 and older don't check.)

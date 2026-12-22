@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Update check: an old WUBZ must offer the version on the website, download it and open Android's installer.
+# Update check: an old WUBZ must offer the new one, download it and put it in place after one tap.
+# Usage: update-test.sh old.apk new.apk
 set -u
 mkdir -p smoke
 seen() {
@@ -17,7 +18,13 @@ PY
 }
 shot() { adb exec-out screencap -p > "smoke/$1.png"; }
 fail() { echo "::error::$1"; shot update-failed; adb logcat -d > smoke/update-log.txt; adb uninstall app.wubz.player; exit 1; }
+new=$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | head -1 | grep -oE '[0-9]+')
+mkdir -p site && cp "$2" site/wubz.apk && echo "{ \"code\": $new, \"version\": \"new\" }" > site/app.json
+python3 -m http.server 8000 --directory site >/dev/null 2>&1 &
+server=$!
+trap 'kill $server' EXIT
 adb install -r "$1" || exit 1
+adb shell appops set app.wubz.player REQUEST_INSTALL_PACKAGES allow
 adb shell am start -W -n app.wubz.player/.MainActivity
 for _ in 1 2 3 4 5 6 7 8; do sleep 3; at=$(seen "Update now"); [ -n "$at" ] && break; done
 [ -n "$at" ] || fail "The old version did not offer the update"
@@ -25,11 +32,12 @@ shot update-offer
 adb shell input tap $at
 for _ in $(seq 20); do
     sleep 3
-    if adb shell dumpsys activity activities | grep -E 'ResumedActivity' | grep -q packageinstaller; then
-        shot update-installer
-        echo "The update was downloaded and Android's installer opened."
+    if adb shell dumpsys package app.wubz.player | grep -q "versionCode=$new "; then
+        echo "The app updated itself to version code $new after one tap."
+        adb shell am start -W -n app.wubz.player/.MainActivity; sleep 8; shot update-done
+        adb logcat -d -b crash | grep -q app.wubz.player && fail "The updated app crashed"
         adb uninstall app.wubz.player
         exit 0
     fi
 done
-fail "Android's installer did not open"
+fail "The app did not update itself"
