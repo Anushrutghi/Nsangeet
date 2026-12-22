@@ -269,7 +269,7 @@ export const backup = () => JSON.stringify({ wubz: 2, ...userStore.get() });
 
 /** Adds a backup to what is here. Throws if the text isn't one. */
 export function restore(text: string) {
-  const raw = JSON.parse(text) as { wubz?: number };
+  const raw = JSON.parse(text) as { wubz?: number; settings?: unknown };
   if (!raw?.wubz) throw new Error("Not a WUBZ backup");
   load();
   const b = read(raw);
@@ -282,7 +282,8 @@ export function restore(text: string) {
     history: [...data.history, ...b.history].sort((x, y) => y.at - x.at).slice(0, 1000),
     playlists: [...data.playlists, ...b.playlists.filter((p) => !ids.has(p.id))],
     songs: [...songs.values()],
-    settings: b.settings,
+    // A backup of the Android app has no website settings.
+    ...(raw.settings ? { settings: b.settings } : {}),
   });
   applyLook();
 }

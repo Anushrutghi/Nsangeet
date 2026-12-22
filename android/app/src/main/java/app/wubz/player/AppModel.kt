@@ -2,17 +2,21 @@ package app.wubz.player
 
 import android.app.Application
 import android.content.ComponentName
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import java.io.IOException
 import java.util.Calendar
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +25,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Request
+import org.json.JSONObject
+
+const val SITE = "https://wubz.anushrut.com.np"
 
 /** What the screens show and do. Talks to [PlaybackService], which does the playing. */
 class AppModel(app: Application) : AndroidViewModel(app) {
@@ -106,15 +114,69 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun duration(): Double = player?.duration?.takeIf { it > 0 }?.let { it / 1000.0 } ?: song?.duration?.toDouble() ?: 0.0
 
-    fun play(songs: List<Song>, start: Song) {
+    /** The list that is playing. */
+    var from by mutableStateOf("WUBZ")
+        private set
+
+    fun play(songs: List<Song>, start: Song, name: String = "WUBZ") {
         val p = player ?: return
+        from = name
         Extras.dropParty()
         p.setMediaItems(songs.map { it.toMediaItem() }, songs.indexOf(start).coerceAtLeast(0), 0)
         p.prepare()
         p.play()
     }
 
-    fun shufflePlay(songs: List<Song>) = songs.shuffled().let { if (it.isNotEmpty()) play(it, it[0]) }
+    fun shufflePlay(songs: List<Song>, name: String = "WUBZ") = songs.shuffled().let { if (it.isNotEmpty()) play(it, it[0], name) }
+
+    /** Plays songs like this one, starting with it. */
+    fun radio(song: Song) {
+        val name = "${song.title} radio"
+        if (!song.id.startsWith("yt-")) return play(listOf(song) + catalog.radio(song), song, name)
+        play(listOf(song), song, name)
+        viewModelScope.launch {
+            val more = attempt { YouTube.similar(song) } ?: return@launch say("Can’t reach YouTube right now")
+            val p = player ?: return@launch
+            val have = queue.map { it.id }.toSet()
+            if (this@AppModel.song?.id == song.id) p.addMediaItems(more.filter { it.id !in have }.map { it.toMediaItem() })
+        }
+    }
+
+    // ---------- short messages ----------
+
+    var message by mutableStateOf<String?>(null)
+        private set
+    private var hide: Job? = null
+
+    fun say(text: String) {
+        message = text
+        hide?.cancel()
+        hide = viewModelScope.launch {
+            delay(2_200)
+            message = null
+        }
+    }
+
+    // ---------- new versions of the app ----------
+
+    /** The version on the website, when it is newer than this one. */
+    var update by mutableStateOf<String?>(null)
+        private set
+    private val installed = app.packageManager.getPackageInfo(app.packageName, 0)
+    val version get() = installed.versionName.orEmpty()
+
+    fun checkForUpdate(tell: Boolean = false) {
+        viewModelScope.launch {
+            val newest = attempt {
+                YouTube.client.newCall(Request.Builder().url("$SITE/app.json").build()).execute().use { r ->
+                    if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
+                    JSONObject(r.body!!.string())
+                }
+            }
+            update = newest?.takeIf { it.optLong("code") > PackageInfoCompat.getLongVersionCode(installed) }?.optString("version")
+            if (tell && update == null) say(if (newest == null) "Can’t check right now" else "You have the newest version")
+        }
+    }
 
     fun toggle() {
         val p = player ?: return
@@ -144,7 +206,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (p.mediaItemCount == 0) play(listOf(song), song) else p.addMediaItem(at(p), song.toMediaItem())
     }
 
+    fun addAll(songs: List<Song>) { player?.addMediaItems(songs.map { it.toMediaItem() }) }
     fun removeFromQueue(i: Int) = player?.removeMediaItem(i)
+    fun moveInQueue(i: Int, to: Int) = player?.moveMediaItem(i, to)
 
     /** Mixes up the songs still to come, leaving the current one playing. */
     fun shuffleUpcoming() {
@@ -190,6 +254,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         searching = text.isNotBlank()
         if (!searching) return
         if (Spotify.isLink(text)) return readSpotify(text)
+        val shared = sharedList(text)
+        if (shared != null) {
+            opened = shared
+            return search("")
+        }
+        val video = youtubeId(text)
+        if (video != null) {
+            search = viewModelScope.launch {
+                val song = catalog.songs.find { video in it.videoIds } ?: attempt { YouTube.video(video) }
+                found = listOfNotNull(song)
+                searchFailed = song == null
+                searching = false
+            }
+            return
+        }
         val next = SearchFeed(text.trim(), catalog, YouTube)
         feed = next
         found = next.songs
@@ -217,7 +296,30 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         searching = false
     }
 
-    // ---------- playlists from Spotify ----------
+    /** A link that carries a whole playlist. It opens on the website, and here when pasted into search. */
+    fun shareLink(list: Collection): String = Uri.parse("$SITE/playlist").buildUpon()
+        .appendQueryParameter("name", list.name).appendQueryParameter("songs", list.songs.joinToString("~") { it.id }).build().toString()
+
+    private fun sharedList(text: String): Collection? {
+        val uri = Uri.parse(text.trim())
+        if (uri.path != "/playlist" || uri.isOpaque) return null
+        val byId = catalog.songs.associateBy { it.id }
+        val songs = uri.getQueryParameter("songs")?.split("~")?.mapNotNull { byId[it] }?.distinctBy { it.id } ?: return null
+        return Collection(uri.getQueryParameter("name")?.take(80) ?: "Shared playlist", songs, note = "Shared with you")
+    }
+
+    // ---------- playlists from Spotify and from lists ----------
+
+    /** Saves a pasted list or a CSV file as a playlist and finds its songs. False if it holds no songs. */
+    fun importList(text: String, name: String = "Imported playlist"): Boolean {
+        val tracks = parseList(text).take(2000)
+        if (tracks.isEmpty()) return false
+        val key = "list/${UUID.randomUUID()}"
+        store.saveImport(key, name, tracks)
+        opened = store.playlists.value.first { it.link == key }
+        findSongs(key)
+        return true
+    }
 
     /** The Spotify list to show now that its link was read. */
     var opened by mutableStateOf<Collection?>(null)

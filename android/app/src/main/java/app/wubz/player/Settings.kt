@@ -33,6 +33,10 @@ class Settings private constructor(context: Context) {
     var motion by saved("motion", true)
     var textSize by saved("textSize", 1f)
 
+    var name by saved("name", "")
+    var compact by saved("compact", false)
+    var history by saved("history", true)
+
     var wifiQuality by choice("wifiQuality", Quality.Best)
     var mobileQuality by choice("mobileQuality", Quality.Normal)
     var even by saved("even", false)
@@ -77,6 +81,9 @@ class Settings private constructor(context: Context) {
         val first = prefs.getString(key, null)?.let { name -> enumValues<E>().find { it.name == name } } ?: default
         return Saved(first) { v -> prefs.edit { putString(key, v.name) } }
     }
+
+    private fun saved(key: String, default: String): ReadWriteProperty<Any?, String> =
+        Saved(prefs.getString(key, default) ?: default) { prefs.edit { putString(key, it) } }
 
     private fun saved(key: String, default: Boolean): ReadWriteProperty<Any?, Boolean> =
         Saved(prefs.getBoolean(key, default)) { prefs.edit { putBoolean(key, it) } }

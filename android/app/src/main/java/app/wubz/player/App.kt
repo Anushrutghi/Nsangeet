@@ -34,10 +34,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -54,6 +56,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -64,6 +67,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -72,12 +76,16 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 
-enum class Tab { Home, Remix, Library }
+enum class Tab { Home, Discover, Search, Remix, Library }
 
 /** What opens on top of a tab. */
 sealed interface Page {
     data class Songs(val collection: Collection) : Page
     data object Settings : Page
+    data object Liked : Page
+    data object History : Page
+    data object Queue : Page
+    data object Import : Page
 }
 
 /** Room that lists leave at the bottom, so the floating bar never hides the last row. */
@@ -111,7 +119,8 @@ fun WubzTheme(settings: Settings, content: @Composable () -> Unit) {
         onBackground = p.text, onSurface = p.text,
     )
     val density = LocalDensity.current
-    MaterialTheme(colors) {
+    val type = Typography().run { copy(bodyLarge = bodyLarge.copy(fontFamily = DmSans, letterSpacing = 0.sp, lineHeight = TextUnit.Unspecified)) }
+    MaterialTheme(colors, typography = type) {
         CompositionLocalProvider(
             LocalContentColor provides p.text,
             LocalDensity provides Density(density.density, density.fontScale * settings.textSize),
@@ -120,7 +129,7 @@ fun WubzTheme(settings: Settings, content: @Composable () -> Unit) {
     }
 }
 
-private data class Place(val tab: Tab, val page: Page?)
+private data class Place(val tab: Tab, val page: Page?, val depth: Int)
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -128,35 +137,41 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
     val settings = model.settings
     val likes by model.store.likes.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
-    var page by remember { mutableStateOf<Page?>(null) }
+    var pages by remember { mutableStateOf(emptyList<Page>()) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
-    var menu by remember { mutableStateOf<Song?>(null) }
+    var sheet by remember { mutableStateOf<Sheet?>(null) }
     var showOpening by rememberSaveable { mutableStateOf(opening && settings.motion) }
+    var focusSearch by remember { mutableStateOf(false) }
     val screens = rememberSaveableStateHolder()
     val behindBar = rememberHazeState()
     val behindSheet = rememberHazeState()
     val speed = if (settings.motion) 300 else 0
+    fun open(p: Page) { if (pages.lastOrNull() != p) pages = pages + p; playerOpen = false }
+    fun back() { pages = pages.dropLast(1) }
 
-    LaunchedEffect(Unit) { model.resumeImports() }
+    LaunchedEffect(Unit) { model.resumeImports(); model.checkForUpdate() }
     LaunchedEffect(model.opened) {
-        model.opened?.let { page = Page.Songs(it); playerOpen = false; model.openedShown() }
+        model.opened?.let { open(Page.Songs(it)); model.openedShown() }
     }
 
-    BackHandler(page != null || tab != Tab.Home) { if (page != null) page = null else tab = Tab.Home }
+    BackHandler(pages.isNotEmpty() || tab != Tab.Home) { if (pages.isNotEmpty()) back() else tab = Tab.Home }
 
-    val songs = SongActions(model::play, { menu = it }, { page = Page.Songs(it); playerOpen = false }, model.song?.id)
-    val space = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (model.song != null) 156.dp else 92.dp
+    val songs = SongActions(
+        model::play, menu = { s -> sheet = { SongMenu(model, s) } }, open = ::open, sheet = { sheet = it },
+        currentId = model.song?.id, likes = remember(likes) { likes.map { it.id }.toSet() }, compact = settings.compact,
+    )
+    val space = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (model.song != null) 164.dp else 92.dp
     CompositionLocalProvider(LocalSongs provides songs, LocalBottomSpace provides space) {
         Box(Modifier.fillMaxSize().background(Wubz.Background)) {
             SharedTransitionLayout(Modifier.fillMaxSize().hazeSource(behindSheet)) Shared@{
               Box(Modifier.fillMaxSize()) {
                 CompositionLocalProvider(LocalGlass provides Glass(behindBar, settings.glass)) {
                     AnimatedContent(
-                        Place(tab, page),
+                        Place(tab, pages.lastOrNull(), pages.size),
                         Modifier.fillMaxSize().hazeSource(behindBar).background(Wubz.Background),
                         transitionSpec = {
                             // Pages open from the right; tabs move the way they sit in the bar.
-                            val forward = if (targetState.page != initialState.page) targetState.page != null else targetState.tab > initialState.tab
+                            val forward = if (targetState.depth != initialState.depth) targetState.depth > initialState.depth else targetState.tab > initialState.tab
                             val way = if (forward) 1 else -1
                             (slideInHorizontally(tween(speed)) { it * way } + fadeIn(tween(speed))) togetherWith
                                 (slideOutHorizontally(tween(speed)) { -it / 3 * way } + fadeOut(tween(speed)))
@@ -165,11 +180,17 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
                     ) { at ->
                         Box(Modifier.fillMaxSize().statusBarsPadding()) {
                             when (val open = at.page) {
-                                is Page.Songs -> CollectionScreen(open.collection, model, onBack = { page = null })
-                                Page.Settings -> SettingsScreen(model, onBack = { page = null })
+                                is Page.Songs -> CollectionScreen(open.collection, model, ::back)
+                                Page.Settings -> SettingsScreen(model, ::back)
+                                Page.Liked -> LikedScreen(model, ::back)
+                                Page.History -> HistoryScreen(model, ::back)
+                                Page.Queue -> QueueScreen(model, ::back)
+                                Page.Import -> ImportScreen(model, ::back)
                                 null -> screens.SaveableStateProvider(at.tab) {
                                     when (at.tab) {
-                                        Tab.Home -> HomeScreen(model) { page = Page.Settings }
+                                        Tab.Home -> HomeScreen(model) { tab = Tab.Search; focusSearch = true }
+                                        Tab.Discover -> DiscoverScreen(model)
+                                        Tab.Search -> SearchScreen(model, focusSearch) { focusSearch = false }
                                         Tab.Remix -> RemixScreen(model)
                                         Tab.Library -> LibraryScreen(model)
                                     }
@@ -178,14 +199,15 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
                         }
                     }
                     Column(
-                        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(10.dp).widthIn(max = 560.dp).glass(),
+                        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(10.dp).widthIn(max = 560.dp),
+                        Arrangement.spacedBy(8.dp),
                     ) {
                         model.song?.let { song ->
                             AnimatedVisibility(!playerOpen, enter = fadeIn(tween(speed)), exit = fadeOut(tween(speed))) {
-                                MiniPlayer(model, song, Modifier.sharedCover(this@Shared, this)) { playerOpen = true }
+                                Box(Modifier.glass()) { MiniPlayer(model, song, Modifier.sharedCover(this@Shared, this@AnimatedVisibility)) { playerOpen = true } }
                             }
                         }
-                        TabBar(tab) { page = null; tab = it }
+                        Box(Modifier.glass()) { TabBar(tab) { pages = emptyList(); tab = it } }
                     }
                 }
                 AnimatedVisibility(
@@ -202,21 +224,18 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
               }
             }
             CompositionLocalProvider(LocalGlass provides Glass(behindSheet, settings.glass)) {
-                var shown by remember { mutableStateOf<Song?>(null) }
-                menu?.let { shown = it }
-                GlassSheet(menu != null, onClose = { menu = null }) {
-                    val song = shown ?: return@GlassSheet
-                    val liked = likes.any { it.id == song.id }
-                    SongMenu(
-                        song, liked, onClose = { menu = null },
-                        actions = buildList {
-                            add("Play next" to { model.playNext(song) })
-                            add("Add to queue" to { model.addToQueue(song) })
-                            add((if (liked) "Remove from liked" else "Like") to { model.store.toggleLike(song) })
-                            model.artist(song)?.let { a -> add("Go to artist" to { songs.open(a) }) }
-                        },
-                    )
-                }
+                // Keeps what it shows while it slides away.
+                var shown by remember { mutableStateOf<Sheet?>(null) }
+                LaunchedEffect(sheet) { sheet?.let { shown = it } }
+                GlassSheet(sheet != null, onClose = { sheet = null }) { (sheet ?: shown)?.invoke(this) }
+            }
+            // Above the bars, so it hides neither them nor the player's buttons.
+            AnimatedVisibility(
+                model.message != null, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 160.dp), enter = fadeIn(), exit = fadeOut(),
+            ) {
+                var text by remember { mutableStateOf("") }
+                model.message?.let { text = it }
+                Text(text, Modifier.clip(RoundedCornerShape(50)).background(Wubz.Text).padding(18.dp, 11.dp), Wubz.Background, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
             if (showOpening) Opening { showOpening = false }
         }
@@ -242,12 +261,14 @@ private fun TabBar(tab: Tab, onTab: (Tab) -> Unit) {
                 Alignment.CenterHorizontally,
             ) {
                 val icon = when (t) {
-                    Tab.Home -> Icons.Home
+                    Tab.Home -> if (on) Icons.HomeOn else Icons.Home
+                    Tab.Discover -> Icons.Discover
+                    Tab.Search -> Icons.Search
                     Tab.Remix -> Icons.Remix
-                    Tab.Library -> Icons.Library
+                    Tab.Library -> if (on) Icons.LibraryOn else Icons.Library
                 }
                 Icon(icon, null, tint = ink)
-                Text(t.name, color = ink, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
+                Text(t.name, Modifier.padding(top = 2.dp), if (on) Wubz.Text else Wubz.Dim, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
             }
         }
     }
