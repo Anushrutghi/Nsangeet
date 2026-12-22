@@ -1,0 +1,48 @@
+# How WUBZ is built
+
+There is no database and there are no accounts. Your likes, playlists, history and
+settings are kept in the browser (or on the phone, in the Android app).
+
+## Website (`app/`)
+
+| File | Job |
+| --- | --- |
+| `lib/engine.ts` | The one player: two YouTube players that crossfade, the queue, shuffle, repeat, sleep timer and Remix |
+| `lib/youtube.ts` | Loads YouTube's IFrame player |
+| `lib/userdata.ts` | Likes, history, playlists, settings, backup and restore |
+| `lib/outside.ts` | Asks this server for YouTube videos; optional Spotify sign-in |
+| `lib/match.ts` | Decides when a catalog song or a video is the same song, reads lists, CSV files and links |
+| `lib/importer.ts` | Turns a Spotify link or a list into a playlist, song by song, and goes on after a reload |
+| `lib/similar.ts` | Radio and Made for you |
+| `lib/nav.ts`, `lib/pages.ts` | Page addresses that change without stopping the music |
+| `api/youtube` | YouTube search and video details. Keeps the key private, caches, limits requests |
+| `api/spotify` | Reads the songs of a public Spotify link |
+| `api/lyrics` | Lyrics from LRCLIB |
+| `data/catalog.json` | The songs: names, YouTube IDs and lyric timing. No audio |
+
+A song is a `Track`. IDs that start with `yt-` are YouTube videos from outside the catalog.
+
+### `GET /api/youtube`
+
+| Query | Answer |
+| --- | --- |
+| `?q=words` | `{ videos: [{ id, title, channel, duration }] }` |
+| `?id=videoId` | The same, for one video. Works without a key |
+| `&bulk` | For imports: saves the key for people who search |
+
+Errors come as `{ error, videos: [] }`, where `error` is `bad-request`,
+`slow-down` (this visitor asks too often), `busy` (YouTube refuses this server for now) or
+`unreachable`. Without a key, searches go out one after another, and stop for ten minutes
+when YouTube says no.
+
+### `GET /api/spotify?url=link`
+
+`{ name, songs: [{ title, artist, seconds }], more, url }` for a public playlist, album or
+song, or `{ error }`: `bad-link`, `not-found`, `empty` or `unreachable`. It reads Spotify's
+public embed page, which holds at most 100 songs. The page is not an official API and can
+change without notice.
+
+## Android app (`android/`)
+
+Kotlin, Jetpack Compose and Media3. `PlaybackService.kt` is the player and runs without
+the screen. `Dsp.kt` and `FxProcessor.kt` hold the equalizer and effects.
