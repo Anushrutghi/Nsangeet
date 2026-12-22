@@ -35,15 +35,35 @@ class SoundTest {
 
     @Test
     fun equalizerChangesItsOwnBand() {
-        val fx = Fx(eq = listOf(0f, 0f, -12f, 0f, 0f))
-        assertEquals(0.25, loudness(shaped(tone(910.0), fx)) / loudness(tone(910.0)), 0.03)
+        val fx = Fx(eq = List(10) { if (it == 5) -12f else 0f })
+        assertEquals(0.25, loudness(shaped(tone(1000.0), fx)) / loudness(tone(1000.0)), 0.03)
         assertEquals(1.0, loudness(shaped(tone(60.0), fx)) / loudness(tone(60.0)), 0.05)
     }
 
     @Test
     fun boostsNeverClip() {
-        val out = shaped(tone(60.0, 0.98), Fx(bass = 12f, eq = List(5) { 12f }, reverb = 1f, spin = 1f))
+        val out = shaped(tone(60.0, 0.98), Fx(bass = 12f, eq = List(10) { 12f }, reverb = 1f, spin = 1f, voice = 0.5f, wide = 1f))
         assertTrue(out.maxOf { abs(it.toInt()) } <= 32767 * 0.975)
+    }
+
+    @Test
+    fun karaokeTakesOutTheMiddleOnly() {
+        val fx = Fx(voice = 1f)
+        assertTrue("voice", loudness(shaped(tone(1000.0), fx)) < loudness(tone(1000.0)) * 0.06)
+        assertTrue("bass", loudness(shaped(tone(50.0), fx)) > loudness(tone(50.0)) * 0.7)
+        // The same tone, but opposite in each ear: an instrument at the side.
+        val side = tone(1000.0).apply { for (i in indices step 2) this[i] = (-this[i]).toShort() }
+        assertEquals(1.0, loudness(shaped(side, fx)) / loudness(side), 0.03)
+        assertTrue("wide", loudness(shaped(side, Fx(wide = 1f))) > loudness(side) * 1.7)
+    }
+
+    @Test
+    fun goesBackForLoopsAndMoreRounds() {
+        assertEquals(null, jumpBack(5_000, 200_000, null))
+        assertEquals(0L, jumpBack(199_900, 200_000, null))
+        assertEquals(null, jumpBack(39_000, 200_000, Loop(30.0, 40.0)))
+        assertEquals(30_000L, jumpBack(40_010, 200_000, Loop(30.0, 40.0)))
+        assertEquals("a part up to the very end", 190_000L, jumpBack(199_900, 200_000, Loop(190.0, 200.0)))
     }
 
     @Test

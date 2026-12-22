@@ -40,6 +40,11 @@ export type EngineState = {
   speed: number;
   /** Keep playing similar songs when a list ends. */
   autoplay: boolean;
+  /** How many times this song plays before the next one, and how often it has finished. */
+  times: number;
+  played: number;
+  /** A part that plays over and over, in seconds. Without an end it is still being picked. */
+  loop: { start: number; end: number | null } | null;
   /** When the sleep timer stops the music (Date.now() clock). */
   sleepAt: number | null;
   remix: RemixState;
@@ -100,6 +105,9 @@ export class DJEngine {
     needsGesture: false,
     repeat: "off",
     speed: 1,
+    times: 1,
+    played: 0,
+    loop: null,
     autoplay: true,
     sleepAt: null,
     remix: { on: false, segLen: 45, fx: true, ends: [null, null], flash: 0, count: 0, source: "" },
@@ -468,6 +476,24 @@ export class DJEngine {
         this.players[d]?.setPlaybackRate(rate);
       } catch {}
     }
+  }
+  /** Another song is on: it starts its rounds from the beginning. */
+  newSong(times: number) {
+    this.set({ times, played: 0, loop: null });
+  }
+  setTimes(times: number) {
+    this.set({ times });
+  }
+  setLoop(loop: EngineState["loop"]) {
+    this.set({ loop });
+  }
+  /** One more round of the song, if it has any left. */
+  private again(d: Side) {
+    const { played, times, remix } = this.state;
+    if (remix.on || played + 1 >= times) return false;
+    this.set({ played: played + 1 });
+    this.seek(d, 0);
+    return true;
   }
   setSleep(minutes: number | null) {
     this.set({ sleepAt: minutes ? Date.now() + minutes * 60_000 : null });
@@ -886,6 +912,10 @@ export class DJEngine {
         this.play(d);
         return;
       }
+      if (!this.mix && this.live() === d && this.again(d)) {
+        this.play(d);
+        return;
+      }
       this.patchDeck(d, { playing: false, buffering: false });
       this.intent[d] = false;
       this.spent[d] = true;
@@ -990,6 +1020,15 @@ export class DJEngine {
       return;
     }
     const remaining = (L.duration - L.time) / (L.rate || 1);
+    const { loop, played, times } = this.state;
+    if (loop?.end != null) {
+      if (L.time >= Math.min(loop.end, L.duration - 0.8)) this.seek(live, loop.start);
+      return;
+    }
+    if (played + 1 < times) {
+      if (remaining < 0.8) this.again(live);
+      return;
+    }
     if (this.state.repeat === "one") {
       if (remaining < 0.8) this.seek(live, 0);
       return;

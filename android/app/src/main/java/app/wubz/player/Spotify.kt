@@ -60,7 +60,7 @@ class Spotify(private val client: OkHttpClient, private val source: SearchSource
             val off = if (track.seconds == 0 || song.duration == 0) null else abs(song.duration - track.seconds)
             if (off != null && off > 10) return@mapNotNull null
             val name = plain("${song.title} ${song.artist}")
-            val by = artists.any { it in name }
+            val by = artists.isEmpty() || artists.any { it in name }
             val other = plain(clean(song.title))
             // "Ko Hola Tyo 2" is not "Ko Hola Tyo".
             val sequel = NEXT_PART.containsMatchIn(other.substringAfter(title, ""))

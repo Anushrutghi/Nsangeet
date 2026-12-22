@@ -19,13 +19,17 @@ data class Fx(
     val reverb: Float = 0f,
     /** Moves the sound around your head: 0 to 1. */
     val spin: Float = 0f,
+    /** Takes the singer out: 0 to 1. Works when the voice is in the middle of a stereo song. */
+    val voice: Float = 0f,
+    /** Spreads the sound to the sides: 0 to 1. */
+    val wide: Float = 0f,
     /** Brings loud and quiet songs to about the same level. */
     val even: Boolean = false,
 ) {
-    val isNeutral get() = eq.all { it == 0f } && bass == 0f && reverb == 0f && spin == 0f && !even
+    val isNeutral get() = eq.all { it == 0f } && bass == 0f && reverb == 0f && spin == 0f && voice == 0f && wide == 0f && !even
 
     companion object {
-        val BANDS = listOf(60, 230, 910, 3600, 14000)
+        val BANDS = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
     }
 }
 
@@ -45,7 +49,7 @@ private class Filter(private val b0: Double, private val b1: Double, private val
         fun peak(hz: Double, db: Double, rate: Int): Filter {
             val a = 10.0.pow(db / 40)
             val w = 2 * PI * minOf(hz, rate * 0.45) / rate
-            val alpha = sin(w) / 2 // Q = 1
+            val alpha = sin(w) / 2.8 // Q = 1.4, one octave
             val a0 = 1 + alpha / a
             return Filter((1 + alpha * a) / a0, -2 * cos(w) / a0, (1 - alpha * a) / a0, -2 * cos(w) / a0, (1 - alpha / a) / a0)
         }
@@ -107,6 +111,10 @@ class SoundShaper(private val rate: Int, private val channels: Int) {
     private var evenGain = 1.0
     private var limit = 1.0
     private val frame = DoubleArray(2)
+    private val input = DoubleArray(2)
+    private val lowKeep = 1 - exp(-2 * PI * 150 / rate)
+    private var low1 = 0.0
+    private var low2 = 0.0
 
     fun set(next: Fx) {
         if (next == fx) return
@@ -126,8 +134,19 @@ class SoundShaper(private val rate: Int, private val channels: Int) {
         var i = 0
         while (i + channels <= size) {
             var power = 0.0
+            for (c in 0 until channels) input[c] = pcm[i + c] / 32768.0
+            if (channels == 2 && (fx.voice > 0 || fx.wide > 0)) {
+                val mid = (input[0] + input[1]) / 2
+                val side = (input[0] - input[1]) / 2 * (1 + fx.wide * 0.9)
+                // The bass sits in the middle too, and stays.
+                low1 += (mid - low1) * lowKeep
+                low2 += (low1 - low2) * lowKeep
+                val middle = mid * (1 - fx.voice) + low2 * fx.voice
+                input[0] = middle + side
+                input[1] = middle - side
+            }
             for (c in 0 until channels) {
-                var x = pcm[i + c] / 32768.0
+                var x = input[c]
                 power += x * x / channels
                 for (f in filters) x = f.run(x, c)
                 x *= headroom

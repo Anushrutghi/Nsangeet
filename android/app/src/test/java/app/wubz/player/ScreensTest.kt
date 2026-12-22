@@ -6,7 +6,15 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Binder
 import androidx.compose.ui.platform.ViewRootForTest
-import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -14,9 +22,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -47,6 +57,9 @@ class ScreensTest {
     }
 
     private fun shot(name: String) {
+        compose.waitForIdle()
+        // Real covers, for a person who looks at the pictures.
+        if (System.getenv("WUBZ_COVERS") != null) repeat(6) { Thread.sleep(400); compose.waitForIdle() }
         val view = (compose.onAllNodes(isRoot()).onLast().fetchSemanticsNode().root as ViewRootForTest).view
         val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         compose.runOnUiThread { view.draw(Canvas(picture)) }
@@ -54,34 +67,183 @@ class ScreensTest {
         file.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    private fun tab(name: String) = compose.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performClick()
+    private fun press(label: String) = compose.onNodeWithContentDescription(label).performClick()
+
     private fun everyScreen(theme: Theme) {
         val name = theme.name.lowercase()
         model.settings.theme = theme
         val songs = model.catalog.songs.take(12)
+        songs.take(5).forEach { model.store.addRecent(it) }
+        songs.drop(4).take(3).forEach { if (it !in model.store.likes.value) model.store.toggleLike(it) }
+        val mine = model.store.createPlaylist("Road trip", songs)
         model.showForTest(songs, 2)
         compose.setContent { WubzApp(model, opening = false) }
         shot("$name-home")
-        compose.onNodeWithText("Remix").performClick()
-        compose.onNodeWithText("DJ remixes").assertExists()
+        tab("Discover")
+        compose.onNodeWithText("Surprise me").assertExists()
+        shot("$name-discover")
+        tab("Search")
+        compose.onNodeWithText("Popular artists").assertExists()
+        shot("$name-search")
+        tab("Remix")
+        compose.onNodeWithText("All-time hits").assertExists()
         shot("$name-remix")
         Extras.party.value = Party("Everything", 3)
         shot("$name-remix-on")
         Extras.party.value = null
-        compose.onNodeWithText("Library").performClick()
+        tab("Library")
         shot("$name-library")
-        compose.onNodeWithText("Home").performClick()
-        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("Queue").performClick()
+        compose.onNodeWithText("Save as playlist").assertExists()
+        shot("$name-queue")
+        press("Back")
+        compose.onNodeWithText("Listening history").performClick()
+        shot("$name-history")
+        press("Back")
+        compose.onNodeWithText("Import playlist").performClick()
+        shot("$name-importing")
+        press("Back")
+        compose.onNodeWithText("Road trip").performClick()
+        shot("$name-playlist")
+        compose.onNodeWithText("Edit songs").performClick()
+        shot("$name-playlist-edit")
+        press("Back")
+        tab("Home")
+        press("Settings")
         shot("$name-settings")
-        compose.onNodeWithText("Pause when headphones disconnect").performScrollTo()
-        shot("$name-settings-2")
+        compose.onNodeWithText("Check for updates").performScrollTo()
+        shot("$name-settings-end")
         compose.onNodeWithContentDescription("Back").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("More options for ${songs[2].title}", useUnmergedTree = true)
-        compose.onNodeWithText(songs[2].title).performClick()
+        compose.onNodeWithContentDescription("Next").assertExists()
+        compose.onNode(hasClickLabel("Open player")).performClick()
         shot("$name-player")
         compose.onNodeWithText("Sound").performClick()
+        compose.onNodeWithText("Bass").assertExists()
+        compose.onNodeWithText("Equalizer").assertExists()
         shot("$name-player-sound")
         compose.onNodeWithText("Up next").performClick()
         shot("$name-player-queue")
+        compose.onNodeWithText("Up next").performClick()
+        press("Speed and sleep timer")
+        compose.onNodeWithText("1.25×").assertExists()
+        shot("$name-player-sleep")
+        model.store.removePlaylist(mine.id)
+    }
+
+    private fun hasClickLabel(label: String) = SemanticsMatcher("click label $label") {
+        it.config.getOrNull(SemanticsActions.OnClick)?.label == label
+    }
+
+    @Test
+    fun openingPlaysOnceAndLeaves() {
+        var done = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent { Opening { done++ } }
+        var at = 0L
+        for (t in listOf(16L, 300L, 540L, 716L, 1036L, 1250L, 1440L)) {
+            compose.mainClock.advanceTimeBy(t - at)
+            at = t
+            shot("opening-$t")
+            assertEquals(0, done)
+        }
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals(1, done)
+    }
+
+    @Test
+    fun songsKeepTheirOwnSound() {
+        val s = model.settings
+        val before = s.sound
+        s.sound = Sound(bass = 2f)
+        s.nowPlaying("a")
+        s.onlyThisSong = true
+        s.apply(Effect.Karaoke)
+        s.sound = s.sound.copy(times = 3)
+        assertEquals(Effect.Karaoke, s.effect)
+        s.nowPlaying("b")
+        assertFalse(s.onlyThisSong)
+        assertEquals(Sound(bass = 2f), s.sound)
+        s.sound = s.sound.copy(times = 2)
+        s.nowPlaying("a")
+        assertEquals(Effect.Karaoke.sound.copy(times = 3), s.sound)
+        // The number of rounds was for that one song.
+        s.nowPlaying("b")
+        assertEquals(1, s.sound.times)
+        // They come along in a backup.
+        val text = model.backup()
+        s.nowPlaying("a")
+        s.onlyThisSong = false
+        assertEquals(Sound(bass = 2f), s.sound)
+        model.restore(text)
+        assertEquals(3, s.sound.times)
+        // Effects leave your own equalizer alone, but take back one they brought.
+        val mine = List(10) { 1f }
+        s.sound = Sound(equalizer = mine)
+        s.apply(Effect.Slowed)
+        assertEquals(mine, s.sound.equalizer)
+        assertEquals(Effect.Slowed, s.effect)
+        s.apply(Effect.Underwater)
+        s.apply(Effect.Normal)
+        assertEquals(Sound(), s.sound)
+        s.onlyThisSong = false
+        s.nowPlaying(null)
+        s.sound = before
+    }
+
+    @Test
+    fun equalizerIsPulledByHand() {
+        val songs = model.catalog.songs.take(4)
+        model.showForTest(songs, 0)
+        model.settings.sound = Sound()
+        compose.setContent { WubzApp(model, opening = false) }
+        compose.onNode(hasClickLabel("Open player")).performClick()
+        compose.onNodeWithText("Sound").performClick()
+        compose.onNodeWithContentDescription("62 hertz").performScrollTo().performTouchInput { down(center); moveTo(topCenter); up() }
+        compose.onNodeWithContentDescription("8 kilohertz").performScrollTo().performTouchInput { down(center); moveTo(bottomCenter); up() }
+        compose.waitForIdle()
+        assertEquals(listOf(0f, 12f, 0f, 0f, 0f, 0f, 0f, 0f, -12f, 0f), model.settings.sound.equalizer)
+        compose.onNodeWithText("Rock").performScrollTo().performClick()
+        shot("sound-rock")
+        compose.onNodeWithText("3 times").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Start here").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Loop a part").performScrollTo()
+        compose.waitForIdle()
+        assertEquals(3, model.settings.sound.times)
+        assertEquals(0.0, Extras.loop.value!!.start, 0.0)
+        shot("sound-more")
+        Extras.loop.value = null
+        model.settings.sound = Sound()
+    }
+
+    @Test
+    fun screensMorphIntoEachOther() {
+        model.settings.motion = true
+        val songs = model.catalog.songs.take(12)
+        val mine = model.store.createPlaylist("Road trip", songs)
+        model.showForTest(songs, 2)
+        compose.setContent { WubzApp(model, opening = false) }
+        fun frames(name: String, vararg times: Long, start: () -> Unit) {
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            start()
+            var at = 0L
+            for (t in times) {
+                compose.mainClock.advanceTimeBy(t - at)
+                at = t
+                shot("morph-$name-$t")
+            }
+            compose.mainClock.autoAdvance = true
+            compose.waitForIdle()
+        }
+        frames("player", 80, 160, 280) { compose.onNode(hasClickLabel("Open player")).performClick() }
+        frames("close", 80, 160) { press("Close player") }
+        tab("Library")
+        frames("list", 16, 48, 80, 112, 160, 240) { compose.onNodeWithText("Road trip").performClick() }
+        compose.onNodeWithText("Edit songs").assertExists()
+        frames("back", 16, 48, 80, 112, 160, 240) { press("Back") }
+        compose.onNodeWithText("Your library").assertExists()
+        model.store.removePlaylist(mine.id)
     }
 
     @Test
@@ -91,16 +253,67 @@ class ScreensTest {
     fun white() = everyScreen(Theme.White)
 
     @Test
-    fun menuOpensOverGlass() {
-        model.store.toggleLike(model.catalog.songs[0])
+    fun songsGoIntoPlaylistsFromTheMenu() {
+        val song = model.catalog.songs[0]
+        model.store.playlists.value.forEach { model.store.removePlaylist(it.id) }
+        if (model.store.likes.value.none { it.id == song.id }) model.store.toggleLike(song)
         compose.setContent { WubzApp(model, opening = false) }
-        compose.onNodeWithText("Library").performClick()
-        compose.onNodeWithContentDescription("More options for ${model.catalog.songs[0].title}").performClick()
-        compose.onNodeWithText("Play next").assertExists()
+        tab("Library")
+        compose.onNodeWithText("Liked songs", substring = true).performClick()
+        press("More options for ${song.title}")
+        compose.onNodeWithText("Start song radio").assertExists()
         shot("menu")
+        compose.onNodeWithText("Add to playlist").performClick()
+        compose.onNodeWithContentDescription("Playlist name").performTextInput("Mornings")
+        shot("menu-playlist")
+        compose.onNodeWithText("Create").performClick()
+        compose.waitForIdle()
+        val mine = model.store.playlists.value.single()
+        assertEquals("Mornings", mine.name)
+        assertEquals(listOf(song), mine.songs)
+        assertFalse(model.store.addTo(mine.id, listOf(song)))
+        press("More options for ${song.title}")
         compose.onNodeWithText("Remove from liked").performClick()
         compose.waitForIdle()
-        assertTrue(model.store.likes.value.none { it.id == model.catalog.songs[0].id })
+        assertTrue(model.store.likes.value.none { it.id == song.id })
+        model.store.removePlaylist(mine.id)
+    }
+
+    @Test
+    fun playlistsAreEditedDuplicatedAndDeleted() {
+        val songs = model.catalog.songs.take(8)
+        val mine = model.store.createPlaylist("Road trip", songs)
+        fun list() = model.store.playlists.value.first { it.id == mine.id }
+        compose.setContent { WubzApp(model, opening = false) }
+        tab("Library")
+        compose.onNodeWithText("Road trip").performClick()
+        compose.onNodeWithText("Edit songs").performClick()
+        press("Remove ${songs[0].title}")
+        compose.waitForIdle()
+        assertEquals(songs.drop(1), list().songs)
+        compose.onNodeWithContentDescription("Move ${songs[1].title}").performTouchInput {
+            down(center)
+            repeat(12) { moveBy(Offset(0f, 14f)) }
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue("moved down", list().songs.indexOf(songs[1]) > 0)
+        assertEquals(songs.drop(1).toSet(), list().songs.toSet())
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Name and description").performClick()
+        compose.onNodeWithContentDescription("Description").performTextInput("For the bus")
+        compose.onNodeWithText("Save").performClick()
+        compose.waitForIdle()
+        assertEquals("For the bus", list().about)
+        compose.onNodeWithText("Duplicate").performClick()
+        compose.waitForIdle()
+        val copy = model.store.playlists.value.first { it.name == "Road trip copy" }
+        assertEquals(list().songs, copy.songs)
+        press("Delete playlist")
+        compose.onNodeWithText("Delete").performClick()
+        compose.waitForIdle()
+        assertTrue(model.store.playlists.value.none { it.id == copy.id })
+        model.store.removePlaylist(mine.id)
     }
 
     @Test
@@ -122,11 +335,16 @@ class ScreensTest {
         store.changeImport("playlist/abc") { if (it.track == gone) it.copy(missing = true) else it.copy(song = songs.find { s -> s.title == it.track.title }) }
 
         compose.setContent { WubzApp(model, opening = false) }
-        compose.onNodeWithText("Library").performClick()
+        tab("Library")
         compose.onNodeWithText("Road trip").performClick()
-        compose.onNodeWithText("Not found · 1").performScrollTo()
+        compose.onNodeWithText("Not found · 1").assertExists()
         shot("import")
-        store.removePlaylist("Road trip")
+        // A song taken out by hand stays out when another one is found.
+        store.setSongs(list().id, list().songs.drop(1))
+        val kept = list().songs
+        store.changeImport("playlist/abc") { if (it.track == gone) it.copy(song = model.catalog.songs[9], missing = false) else it }
+        assertEquals(kept + model.catalog.songs[9], list().songs)
+        store.removePlaylist(list().id)
     }
 
     @Test
@@ -137,12 +355,13 @@ class ScreensTest {
         compose.mainClock.advanceTimeBy(450)
         shot("opening")
         compose.mainClock.advanceTimeBy(2_000)
-        compose.onNode(hasSetTextAction()).assertExists()
+        compose.onNodeWithText("Search songs, artists or paste a link").assertExists()
     }
 
     @Test
     fun settingsAndBackupsAreKept() {
         val s = model.settings
+        s.sound = Sound()
         s.apply(Effect.Slowed)
         assertEquals(Effect.Slowed, s.effect)
         assertEquals(0.45f, s.fx.reverb)
@@ -152,13 +371,32 @@ class ScreensTest {
         val store = model.store
         val songs = model.catalog.songs.take(3)
         songs.forEach { if (store.likes.value.none { l -> l.id == it.id }) store.toggleLike(it) }
-        store.savePlaylist(Collection("Mine", songs))
+        val mine = store.createPlaylist("Mine", songs)
+        store.describe(mine.id, "Mine", "About it")
         val text = store.backup()
+        // The website's own test reads this file too.
+        File("build/backup.json").writeText(text)
         songs.forEach(store::toggleLike)
-        store.removePlaylist("Mine")
-        store.restore(text)
-        assertTrue(store.likes.value.containsAll(songs))
-        assertEquals(songs, store.playlists.value.single { it.name == "Mine" }.songs)
+        store.removePlaylist(mine.id)
+        store.restore(text, model.catalog.songs)
+        assertEquals(songs.map { it.id }.toSet(), store.likes.value.map { it.id }.toSet().intersect(songs.map { it.id }.toSet()))
+        val back = store.playlists.value.single { it.id == mine.id }
+        assertEquals(songs, back.songs)
+        assertEquals("About it", back.about)
         assertTrue(runCatching { store.restore("{}") }.isFailure)
+        // A backup from the website, and one from WUBZ 0.3.
+        store.restore(
+            """{"wubz":2,"likes":["${songs[0].id}"],"songs":[{"id":"yt-aaaaaaaaaaa","title":"Far","artist":"Away","videoIds":["aaaaaaaaaaa"]}],
+            "playlists":[{"id":"w1","name":"Web","about":"","trackIds":["yt-aaaaaaaaaaa","${songs[1].id}"],"from":"spotify",
+            "link":"https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M","wanted":[{"title":"Far","artist":"Away","id":"yt-aaaaaaaaaaa"},{"title":"Gone","artist":"X","missing":true}]}],
+            "settings":{"theme":"white"}}""", model.catalog.songs,
+        )
+        val web = store.playlists.value.single { it.id == "w1" }
+        assertEquals(listOf("yt-aaaaaaaaaaa", songs[1].id), web.songs.map { it.id })
+        assertEquals("playlist/37i9dQZF1DXcBWIGoYBM5M", web.link)
+        assertEquals(1, web.wanted.count { it.missing })
+        store.restore("""{"wubz":1,"likes":[],"recents":[],"playlists":[{"name":"Older","songs":${Song.listToJson(songs)}}]}""")
+        assertEquals(songs, store.playlists.value.single { it.name == "Older" }.songs)
+        listOf(mine.id, "w1", "name-Older").forEach(store::removePlaylist)
     }
 }

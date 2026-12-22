@@ -703,6 +703,27 @@ button.searchbar {
   height: 44px;
   border-radius: 50%;
 }
+/* One shape: the middle of the pause sign closes and its corners pull into a triangle. */
+.play-icon {
+  width: 24px;
+  height: 24px;
+  background: currentColor;
+  clip-path: polygon(33% 21%, 56% 35.5%, 56% 50%, 56% 50%, 56% 35.5%, 79% 50%, 79% 50%, 56% 64.5%, 56% 50%, 56% 50%, 56% 64.5%, 33% 79%);
+  transition: clip-path 0.28s cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+.play.playing .play-icon {
+  clip-path: polygon(25% 21%, 42% 21%, 42% 50%, 58% 50%, 58% 21%, 75% 21%, 75% 79%, 58% 79%, 58% 50%, 42% 50%, 42% 79%, 25% 79%);
+}
+.transport.large .play-icon {
+  width: 36px;
+  height: 36px;
+}
+.transport.large .play {
+  transition: border-radius 0.35s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+.transport.large .play.playing {
+  border-radius: 24px;
+}
 .play.loading {
   opacity: 0.5;
 }
@@ -1342,39 +1363,171 @@ select.chip {
   transform-origin: left;
 }
 
+/* ---------- morphs (lib/morph.ts) ---------- */
+::view-transition-group(*) {
+  animation-duration: 0.38s;
+  animation-timing-function: cubic-bezier(0.25, 1, 0.4, 1);
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.2s;
+}
+/* The pictures are square on both sides, so they fill their box the whole way. */
+::view-transition-old(hero),
+::view-transition-new(hero),
+::view-transition-old(now),
+::view-transition-new(now) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+::view-transition-group(player) {
+  overflow: hidden;
+  border-radius: 24px;
+}
+::view-transition-old(player),
+::view-transition-new(player) {
+  animation-duration: 0.16s;
+}
+::view-transition-group(now) {
+  z-index: 1;
+}
+[data-morph="player"] .sheet {
+  transition: none;
+}
+[data-morph="player"] .sheet-art {
+  animation: none;
+}
+[data-morph="player"] .shell:not(:has(.sheet.open)) .mini,
+[data-morph="player"] .sheet.open {
+  view-transition-name: player;
+}
+[data-morph="player"] .shell:not(:has(.sheet.open)) .mini .art,
+[data-morph="player"] .sheet.open .sheet-art {
+  view-transition-name: now;
+}
+.pane > * {
+  animation: pane-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes pane-in {
+  from {
+    transform: scale(0.96);
+    opacity: 0;
+  }
+}
+.loop-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sound-pane {
+  padding-right: 4px;
+}
+
 /* ---------- opening ---------- */
+/* The beats are at 620 and 940 ms. The Android app (Opening.kt) uses the same numbers. */
 .opening {
   position: fixed;
   z-index: 60;
   inset: 0;
   display: grid;
   place-items: center;
-  background: var(--bg);
-  animation: leave 0.22s ease-in 0.85s forwards;
+  background: #080b14;
+  animation: leave 0.24s linear 1.32s forwards;
+}
+.opening > * {
+  grid-area: 1 / 1;
 }
 .opening svg {
-  width: 132px;
-  fill: var(--text);
+  width: 112px;
+  fill: #fff;
   overflow: visible;
+  animation:
+    thump 0.32s 0.62s,
+    thump 0.32s 0.94s,
+    zoom 0.24s linear 1.32s forwards;
 }
-.opening rect {
-  transform-box: fill-box;
-  transform-origin: 50% 0;
-  animation: beam 0.22s ease-out backwards;
+.opening .bar {
+  translate: 0 var(--length);
+  animation:
+    fall 0.42s cubic-bezier(0.3, 1.7, 0.5, 1) var(--wait) backwards,
+    beat-one 0.32s 0.62s,
+    beat-two 0.32s 0.94s;
 }
-.opening rect + rect {
-  transform-origin: 50% 18px;
-  animation: fall 0.55s cubic-bezier(0.3, 1.9, 0.5, 1) backwards;
+.opening i {
+  width: 112px;
+  height: 112px;
+  border: 2px solid #ff8a3d;
+  border-radius: 21.9%;
+  opacity: 0;
+  animation: ring 0.56s ease-out 0.62s;
+}
+.opening i + i {
+  border-color: #e8284f;
+  animation-delay: 0.94s;
+}
+.opening p {
+  margin: 216px 0 0;
+  color: #fff;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 3px;
+}
+.opening span {
+  display: inline-block;
+  animation: letter 0.26s ease-out backwards;
 }
 
-@keyframes beam {
-  from {
-    transform: scaleX(0);
-  }
-}
 @keyframes fall {
   from {
-    transform: scaleY(0);
+    translate: 0 0;
+  }
+}
+@keyframes beat-one {
+  0% {
+    animation-timing-function: ease-out;
+  }
+  30% {
+    transform: translateY(var(--one));
+    animation-timing-function: ease-in-out;
+  }
+}
+@keyframes beat-two {
+  0% {
+    animation-timing-function: ease-out;
+  }
+  30% {
+    transform: translateY(var(--two));
+    animation-timing-function: ease-in-out;
+  }
+}
+@keyframes thump {
+  0% {
+    animation-timing-function: ease-out;
+  }
+  30% {
+    transform: scale(1.07);
+    animation-timing-function: ease-in-out;
+  }
+}
+@keyframes zoom {
+  to {
+    transform: scale(1.25);
+  }
+}
+@keyframes ring {
+  from {
+    opacity: 0.7;
+  }
+  to {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+@keyframes letter {
+  from {
+    transform: translateY(14px);
+    opacity: 0;
   }
 }
 @keyframes leave {
@@ -1461,6 +1614,26 @@ select.chip {
   }
   .pane-open .now-text h1 {
     font-size: 18px;
+  }
+}
+
+/* The light behind the open tab slides to the next one. */
+@media (max-width: 899px) {
+  .nav a {
+    position: relative;
+  }
+  .nav a.on::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    width: 58px;
+    height: 30px;
+    border-radius: 15px;
+    background: var(--text);
+    opacity: 0.1;
+  }
+  [data-morph="page"] .nav a.on::before {
+    view-transition-name: tab;
   }
 }
 

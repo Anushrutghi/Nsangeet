@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -48,12 +49,12 @@ private fun Start(model: AppModel) {
         add(model.catalog.nepalHits)
         add(Collection("Everything", model.catalog.songs))
         if (likes.size > 1) add(Collection("Liked songs", likes))
-        addAll(saved + model.catalog.playlists)
+        addAll((saved + model.catalog.playlists).filter { it.songs.isNotEmpty() })
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBottomSpace.current)) {
         item {
             Column(Modifier.padding(16.dp, 20.dp, 16.dp, 8.dp)) {
-                Text("Remix", color = Wubz.Text, fontSize = 32.sp, fontWeight = FontWeight.Black)
+                Text("Remix", color = Wubz.Text, fontSize = 27.sp, fontWeight = FontWeight.Bold)
                 Text("Only the best part of every song, mixed non-stop. Pick what to mix.", color = Wubz.Dim, fontSize = 15.sp)
             }
         }
@@ -72,8 +73,19 @@ private fun Start(model: AppModel) {
                 androidx.compose.material3.Icon(Icons.Play, null, tint = Wubz.Text)
             }
         }
-        item { Heading("DJ remixes") }
-        items(model.remixes, key = { it.id }) { s -> SongRow(s, onClick = { model.play(model.remixes, s) }) }
+        item {
+            val s = model.settings
+            Box(Modifier.padding(top = 10.dp)) {
+                Chips {
+                    for (n in listOf(30, 45, 60, 90)) Pill("$n s each", s.remixSeconds.toInt() == n) { s.remixSeconds = n.toFloat() }
+                    Pill("Drop sounds", s.dropSounds) { s.dropSounds = !s.dropSounds }
+                }
+            }
+            Heading("DJ remixes")
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(model.remixes, key = { it.id }) { r -> SongCard(r) { model.play(model.remixes, r, "DJ remixes") } }
+            }
+        }
     }
 }
 

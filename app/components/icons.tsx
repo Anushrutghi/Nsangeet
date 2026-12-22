@@ -7,7 +7,6 @@ const svg = (size: number, d: string) => (
 );
 
 export const PlayIcon = ({ size = 22 }: P) => svg(size, "M8 5v14l11-7z");
-export const PauseIcon = ({ size = 22 }: P) => svg(size, "M6 19h4V5H6v14zm8-14v14h4V5h-4z");
 export const PrevIcon = ({ size = 20 }: P) => svg(size, "M6 6h2v12H6zm3.5 6l8.5 6V6z");
 export const NextIcon = ({ size = 20 }: P) => svg(size, "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z");
 export const PlusIcon = ({ size = 18 }: P) => svg(size, "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z");

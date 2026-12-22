@@ -75,10 +75,17 @@ fun plays(views: Long): String {
 data class Collection(
     val name: String,
     val songs: List<Song>,
-    /** The Spotify list it came from, and what became of each of its songs. */
+    /** For imports: the Spotify list ("playlist/37i9…") or pasted list ("list/…") it came from, and what became of each song. */
     val link: String? = null,
     val wanted: List<Wanted> = emptyList(),
-)
+    /** Set for the user's own playlists only. */
+    val id: String = "",
+    val about: String = "",
+    val note: String = "Playlist",
+) {
+    val fromSpotify get() = link != null && !link.startsWith("list/")
+    val kind get() = if (fromSpotify) "From Spotify" else note
+}
 
 /** The songs that ship with the app, from the same files the website uses. */
 class Catalog(catalogJson: String, playlistsJson: String) {
@@ -86,8 +93,12 @@ class Catalog(catalogJson: String, playlistsJson: String) {
 
     /** The most played songs of all time, by YouTube views. */
     val hits = Collection("All-time hits", songs.sortedByDescending { it.views }.take(100))
-    val nepalHits = Collection("Biggest in Nepal", songs.filter { it.lang == "ne" }.sortedByDescending { it.views }.take(30))
-    val artists = songs.groupBy { it.mainArtist }.map { Collection(it.key, it.value) }
+    val nepalHits = Collection("Biggest in Nepal", biggest("ne"))
+    val hindiHits = biggest("hi")
+    val globalHits = hits.songs.filter { it.lang != "hi" && it.lang != "ne" }.take(30)
+
+    private fun biggest(lang: String) = songs.filter { it.lang == lang }.sortedByDescending { it.views }.take(30)
+    val artists = songs.groupBy { it.mainArtist }.map { Collection(it.key, it.value, note = "Artist") }
         .sortedWith(compareByDescending<Collection> { it.songs.size }.thenBy { it.name })
     val playlists: List<Collection> = run {
         val byId = songs.associateBy { it.id }
@@ -95,8 +106,38 @@ class Catalog(catalogJson: String, playlistsJson: String) {
         List(a.length()) {
             val p = a.getJSONObject(it)
             val ids = p.getJSONArray("trackIds")
-            Collection(p.getString("name"), List(ids.length()) { i -> byId[ids.getString(i)] }.filterNotNull())
+            Collection(p.getString("name"), List(ids.length()) { i -> byId[ids.getString(i)] }.filterNotNull(), note = "By ${p.optString("owner")}")
         }.filter { it.songs.isNotEmpty() }
+    }
+
+    /** The least played songs of artists who have at least one big hit. */
+    val gems = artists.filter { a -> a.songs.size > 3 && a.songs.any { it.views > 100_000_000 } }.map { a -> a.songs.minBy { it.views } }.take(24)
+
+    private fun size(s: Song) = kotlin.math.log10(s.views + 1e5)
+
+    /** Songs to follow [seed], best match first, with a little chance so a radio is never the same twice. */
+    fun radio(seed: Song, n: Int = 50): List<Song> {
+        val artist = seed.mainArtist.lowercase()
+        val together = playlists.filter { p -> p.songs.any { it.id == seed.id } }.flatMap { p -> p.songs.map { it.id } }.toSet()
+        return songs.filter { it.id != seed.id }.map { s ->
+            var score = Math.random() * 2
+            if (s.mainArtist.lowercase() == artist) score += 2.5
+            else if (artist in s.artist.lowercase() || s.mainArtist.lowercase() in seed.artist.lowercase()) score += 2
+            if (s.lang == seed.lang) score += 3
+            if (s.id in together) score += 1.5
+            s to score - kotlin.math.abs(size(s) - size(seed)) * 0.6
+        }.sortedByDescending { it.second }.take(n).map { it.first }
+    }
+
+    /** Songs not played yet, by the artists and in the languages played most. */
+    fun madeForYou(played: List<Song>, n: Int = 30): List<Song> {
+        if (played.size < 3) return emptyList()
+        val artists = played.groupingBy { it.mainArtist }.eachCount()
+        val langs = played.groupingBy { it.lang }.eachCount()
+        val heard = played.map { it.id }.toSet()
+        return songs.filter { it.id !in heard }.map { s ->
+            s to (artists[s.mainArtist] ?: 0) * 6.0 / played.size + (langs[s.lang] ?: 0) * 3.0 / played.size + kotlin.math.log10(s.views + 1.0) / 10
+        }.sortedByDescending { it.second }.take(n).map { it.first }
     }
 
     fun search(query: String): List<Song> {
@@ -105,6 +146,6 @@ class Catalog(catalogJson: String, playlistsJson: String) {
         return songs.filter { s ->
             val text = "${s.title} ${s.artist}".lowercase()
             words.all { it in text }
-        }
+        }.sortedWith(compareByDescending<Song> { it.title.lowercase().startsWith(words.joinToString(" ")) }.thenByDescending { it.views })
     }
 }

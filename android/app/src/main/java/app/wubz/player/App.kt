@@ -8,14 +8,18 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -34,10 +38,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -54,16 +61,24 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -72,12 +87,17 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 
-enum class Tab { Home, Remix, Library }
+enum class Tab { Home, Discover, Search, Remix, Library }
 
 /** What opens on top of a tab. */
 sealed interface Page {
-    data class Songs(val collection: Collection) : Page
+    /** [morph]: the picture that was tapped, which grows into the page's cover. */
+    data class Songs(val collection: Collection, val morph: String? = null) : Page
     data object Settings : Page
+    data object Liked : Page
+    data object History : Page
+    data object Queue : Page
+    data object Import : Page
 }
 
 /** Room that lists leave at the bottom, so the floating bar never hides the last row. */
@@ -111,7 +131,8 @@ fun WubzTheme(settings: Settings, content: @Composable () -> Unit) {
         onBackground = p.text, onSurface = p.text,
     )
     val density = LocalDensity.current
-    MaterialTheme(colors) {
+    val type = Typography().run { copy(bodyLarge = bodyLarge.copy(fontFamily = DmSans, letterSpacing = 0.sp, lineHeight = TextUnit.Unspecified)) }
+    MaterialTheme(colors, typography = type) {
         CompositionLocalProvider(
             LocalContentColor provides p.text,
             LocalDensity provides Density(density.density, density.fontScale * settings.textSize),
@@ -120,7 +141,7 @@ fun WubzTheme(settings: Settings, content: @Composable () -> Unit) {
     }
 }
 
-private data class Place(val tab: Tab, val page: Page?)
+private data class Place(val tab: Tab, val page: Page?, val depth: Int)
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -128,128 +149,174 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
     val settings = model.settings
     val likes by model.store.likes.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
-    var page by remember { mutableStateOf<Page?>(null) }
+    var pages by remember { mutableStateOf(emptyList<Page>()) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
-    var menu by remember { mutableStateOf<Song?>(null) }
+    var sheet by remember { mutableStateOf<Sheet?>(null) }
     var showOpening by rememberSaveable { mutableStateOf(opening && settings.motion) }
+    var focusSearch by remember { mutableStateOf(false) }
     val screens = rememberSaveableStateHolder()
     val behindBar = rememberHazeState()
     val behindSheet = rememberHazeState()
     val speed = if (settings.motion) 300 else 0
+    fun open(p: Page) { if (pages.lastOrNull() != p) pages = pages + p; playerOpen = false }
+    fun back() { pages = pages.dropLast(1) }
 
-    LaunchedEffect(Unit) { model.resumeImports() }
+    LaunchedEffect(Unit) { model.resumeImports(); model.checkForUpdate() }
     LaunchedEffect(model.opened) {
-        model.opened?.let { page = Page.Songs(it); playerOpen = false; model.openedShown() }
+        model.opened?.let { open(Page.Songs(it)); model.openedShown() }
     }
 
-    BackHandler(page != null || tab != Tab.Home) { if (page != null) page = null else tab = Tab.Home }
+    BackHandler(pages.isNotEmpty() || tab != Tab.Home) { if (pages.isNotEmpty()) back() else tab = Tab.Home }
 
-    val songs = SongActions(model::play, { menu = it }, { page = Page.Songs(it); playerOpen = false }, model.song?.id)
-    val space = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (model.song != null) 156.dp else 92.dp
+    val songs = SongActions(
+        model::play, menu = { s -> sheet = { SongMenu(model, s) } }, open = ::open, sheet = { sheet = it },
+        currentId = model.song?.id, likes = remember(likes) { likes.map { it.id }.toSet() }, compact = settings.compact,
+    )
+    val space = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (model.song != null) 164.dp else 92.dp
     CompositionLocalProvider(LocalSongs provides songs, LocalBottomSpace provides space) {
         Box(Modifier.fillMaxSize().background(Wubz.Background)) {
             SharedTransitionLayout(Modifier.fillMaxSize().hazeSource(behindSheet)) Shared@{
               Box(Modifier.fillMaxSize()) {
                 CompositionLocalProvider(LocalGlass provides Glass(behindBar, settings.glass)) {
                     AnimatedContent(
-                        Place(tab, page),
+                        Place(tab, pages.lastOrNull(), pages.size),
                         Modifier.fillMaxSize().hazeSource(behindBar).background(Wubz.Background),
                         transitionSpec = {
+                            val page = if (targetState.depth > initialState.depth) targetState.page else initialState.page
+                            if (settings.motion && targetState.depth != initialState.depth && (page as? Page.Songs)?.morph != null) {
+                                // The tapped picture does the moving; the rest only changes around it.
+                                return@AnimatedContent (fadeIn(tween(260, 60)) + scaleIn(tween(320), 0.97f)) togetherWith fadeOut(tween(180))
+                            }
                             // Pages open from the right; tabs move the way they sit in the bar.
-                            val forward = if (targetState.page != initialState.page) targetState.page != null else targetState.tab > initialState.tab
+                            val forward = if (targetState.depth != initialState.depth) targetState.depth > initialState.depth else targetState.tab > initialState.tab
                             val way = if (forward) 1 else -1
                             (slideInHorizontally(tween(speed)) { it * way } + fadeIn(tween(speed))) togetherWith
                                 (slideOutHorizontally(tween(speed)) { -it / 3 * way } + fadeOut(tween(speed)))
                         },
                         label = "screen",
                     ) { at ->
+                        CompositionLocalProvider(LocalMorph provides if (settings.motion) Morph(this@Shared, this) else null) {
                         Box(Modifier.fillMaxSize().statusBarsPadding()) {
                             when (val open = at.page) {
-                                is Page.Songs -> CollectionScreen(open.collection, model, onBack = { page = null })
-                                Page.Settings -> SettingsScreen(model, onBack = { page = null })
+                                is Page.Songs -> CollectionScreen(open.collection, model, open.morph, ::back)
+                                Page.Settings -> SettingsScreen(model, ::back)
+                                Page.Liked -> LikedScreen(model, ::back)
+                                Page.History -> HistoryScreen(model, ::back)
+                                Page.Queue -> QueueScreen(model, ::back)
+                                Page.Import -> ImportScreen(model, ::back)
                                 null -> screens.SaveableStateProvider(at.tab) {
                                     when (at.tab) {
-                                        Tab.Home -> HomeScreen(model) { page = Page.Settings }
+                                        Tab.Home -> HomeScreen(model) { tab = Tab.Search; focusSearch = true }
+                                        Tab.Discover -> DiscoverScreen(model)
+                                        Tab.Search -> SearchScreen(model, focusSearch) { focusSearch = false }
                                         Tab.Remix -> RemixScreen(model)
                                         Tab.Library -> LibraryScreen(model)
                                     }
                                 }
                             }
                         }
+                        }
                     }
                     Column(
-                        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(10.dp).widthIn(max = 560.dp).glass(),
+                        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(10.dp).widthIn(max = 560.dp),
+                        Arrangement.spacedBy(8.dp),
                     ) {
                         model.song?.let { song ->
                             AnimatedVisibility(!playerOpen, enter = fadeIn(tween(speed)), exit = fadeOut(tween(speed))) {
-                                MiniPlayer(model, song, Modifier.sharedCover(this@Shared, this)) { playerOpen = true }
+                                Box(Modifier.sharedPlayer(this@Shared, this, settings.motion).glass()) { MiniPlayer(model, song, Modifier.sharedCover(this@Shared, this@AnimatedVisibility, settings.motion)) { playerOpen = true } }
                             }
                         }
-                        TabBar(tab) { page = null; tab = it }
+                        Box(Modifier.glass()) { TabBar(tab) { pages = emptyList(); tab = it } }
                     }
                 }
                 AnimatedVisibility(
                     playerOpen && model.song != null,
-                    enter = slideInVertically(tween(speed)) { it }, exit = slideOutVertically(tween(speed)) { it },
+                    // Solid early on the way in and late on the way out, so the two screens never read through each other.
+                    enter = fadeIn(tween(speed / 3)), exit = fadeOut(tween(speed / 2, speed / 3)),
                 ) {
                     BackHandler { playerOpen = false }
                     PlayerScreen(
                         model, likes.any { it.id == model.song?.id },
-                        Modifier.sharedCover(this@Shared, this),
+                        Modifier.sharedCover(this@Shared, this, settings.motion), Modifier.sharedPlayer(this@Shared, this, settings.motion),
                         onClose = { playerOpen = false },
                     )
                 }
               }
             }
             CompositionLocalProvider(LocalGlass provides Glass(behindSheet, settings.glass)) {
-                var shown by remember { mutableStateOf<Song?>(null) }
-                menu?.let { shown = it }
-                GlassSheet(menu != null, onClose = { menu = null }) {
-                    val song = shown ?: return@GlassSheet
-                    val liked = likes.any { it.id == song.id }
-                    SongMenu(
-                        song, liked, onClose = { menu = null },
-                        actions = buildList {
-                            add("Play next" to { model.playNext(song) })
-                            add("Add to queue" to { model.addToQueue(song) })
-                            add((if (liked) "Remove from liked" else "Like") to { model.store.toggleLike(song) })
-                            model.artist(song)?.let { a -> add("Go to artist" to { songs.open(a) }) }
-                        },
-                    )
-                }
+                // Keeps what it shows while it slides away.
+                var shown by remember { mutableStateOf<Sheet?>(null) }
+                LaunchedEffect(sheet) { sheet?.let { shown = it } }
+                GlassSheet(sheet != null, onClose = { sheet = null }) { (sheet ?: shown)?.invoke(this) }
+            }
+            // Above the bars, so it hides neither them nor the player's buttons.
+            AnimatedVisibility(
+                model.message != null, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 160.dp), enter = fadeIn(), exit = fadeOut(),
+            ) {
+                var text by remember { mutableStateOf("") }
+                model.message?.let { text = it }
+                Text(text, Modifier.clip(RoundedCornerShape(50)).background(Wubz.Text).padding(18.dp, 11.dp), Wubz.Background, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
             if (showOpening) Opening { showOpening = false }
         }
     }
 }
 
-/** The mini-player's cover grows into the big one. */
+/** The small player grows into the big one. Its content changes quickly, so the two never read through each other. */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun Modifier.sharedCover(shared: SharedTransitionScope, visible: AnimatedVisibilityScope) = with(shared) {
-    this@sharedCover.sharedBounds(rememberSharedContentState("cover"), visible)
+private fun Modifier.sharedPlayer(shared: SharedTransitionScope, visible: AnimatedVisibilityScope, motion: Boolean): Modifier {
+    if (!motion) return this
+    return with(shared) {
+        this@sharedPlayer.sharedBounds(
+            rememberSharedContentState("player"), visible, enter = fadeIn(tween(110)), exit = fadeOut(tween(110)),
+            boundsTransform = { _, _ -> spring(0.9f, 420f) },
+            clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(24.dp)),
+        )
+    }
+}
+
+/** Its cover flies along. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun Modifier.sharedCover(shared: SharedTransitionScope, visible: AnimatedVisibilityScope, motion: Boolean): Modifier {
+    if (!motion) return this
+    return with(shared) {
+        this@sharedCover.sharedElement(rememberSharedContentState("cover"), visible, boundsTransform = { _, _ -> spring(0.9f, 420f) }, zIndexInOverlay = 1f)
+    }
 }
 
 @Composable
 private fun TabBar(tab: Tab, onTab: (Tab) -> Unit) {
+    val at by animateFloatAsState(tab.ordinal.toFloat(), spring(0.75f, 420f), label = "tab")
+    val glow = Wubz.Text.copy(alpha = 0.1f)
+    // One light that slides to the open tab.
+    Box(Modifier.drawBehind {
+        val step = size.width / Tab.entries.size
+        val w = 58.dp.toPx()
+        drawRoundRect(glow, Offset(step * (at + 0.5f) - w / 2, 7.dp.toPx()), Size(w, 30.dp.toPx()), CornerRadius(15.dp.toPx()))
+    }) {
     Row(Modifier.fillMaxWidth().height(62.dp)) {
         for (t in Tab.entries) {
             val on = t == tab
-            val ink = if (on) Wubz.AccentText else Wubz.Dim
+            val ink by animateColorAsState(if (on) Wubz.AccentText else Wubz.Dim, label = "ink")
             Column(
                 Modifier.weight(1f).height(62.dp).clickable { onTab(t) }.semantics { role = Role.Tab; selected = on },
                 Arrangement.Center,
                 Alignment.CenterHorizontally,
             ) {
                 val icon = when (t) {
-                    Tab.Home -> Icons.Home
+                    Tab.Home -> if (on) Icons.HomeOn else Icons.Home
+                    Tab.Discover -> Icons.Discover
+                    Tab.Search -> Icons.Search
                     Tab.Remix -> Icons.Remix
-                    Tab.Library -> Icons.Library
+                    Tab.Library -> if (on) Icons.LibraryOn else Icons.Library
                 }
                 Icon(icon, null, tint = ink)
-                Text(t.name, color = ink, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
+                Text(t.name, Modifier.padding(top = 2.dp), if (on) Wubz.Text else Wubz.Dim, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
             }
         }
+    }
     }
 }
 
@@ -284,20 +351,39 @@ private fun MiniPlayer(model: AppModel, song: Song, cover: Modifier, onOpen: () 
                 IconAction(Icons.Next, "Next", onClick = model::next)
             }
         }
-        val part = (rememberPosition(model) / model.duration().coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
+        val now = (rememberPosition(model) / model.duration().coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
+        val part by animateFloatAsState(now, tween(260, easing = LinearEasing), label = "progress")
         Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(2.dp).background(Wubz.Text.copy(alpha = 0.14f))) {
             Box(Modifier.fillMaxWidth(part).height(2.dp).background(Wubz.Highlight))
         }
     }
 }
 
+/** The triangle and the two bars are the same two shapes, so one turns into the other. */
 @Composable
 fun PlayPause(model: AppModel, size: Int, tint: Color = Wubz.Text) {
-    IconAction(
-        if (model.playing) Icons.Pause else Icons.Play,
-        if (model.playing) "Pause" else "Play",
-        if (model.loading) tint.copy(alpha = 0.5f) else tint,
-        size,
-        model::toggle,
-    )
+    val k by animateFloatAsState(if (model.playing) 1f else 0f, spring(0.8f, 600f), label = "play")
+    val ink = if (model.loading) tint.copy(alpha = 0.5f) else tint
+    val label = if (model.playing) "Pause" else "Play"
+    IconButton(model::toggle) {
+        Canvas(Modifier.size(size.dp).semantics { contentDescription = label }) {
+            val u = this.size.width / 24f
+            for (shape in PLAY_PAUSE) {
+                val path = Path()
+                shape.forEachIndexed { i, p ->
+                    val x = (p[0] + (p[2] - p[0]) * k) * u
+                    val y = (p[1] + (p[3] - p[1]) * k) * u
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                path.close()
+                drawPath(path, ink)
+            }
+        }
+    }
 }
+
+/** Corners as x, y in the triangle, then x, y in the bars. */
+private val PLAY_PAUSE = listOf(
+    listOf(floatArrayOf(8f, 5f, 6f, 5f), floatArrayOf(13.6f, 8.5f, 10f, 5f), floatArrayOf(13.6f, 15.5f, 10f, 19f), floatArrayOf(8f, 19f, 6f, 19f)),
+    listOf(floatArrayOf(13.4f, 8.4f, 14f, 5f), floatArrayOf(19f, 12f, 18f, 5f), floatArrayOf(19f, 12f, 18f, 19f), floatArrayOf(13.4f, 15.6f, 14f, 19f)),
+)

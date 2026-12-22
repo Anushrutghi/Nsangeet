@@ -2,10 +2,12 @@
 
 import Image from "next/image";
 import { Activity, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { ARTIST_BY_NAME, primaryArtist, thumb, type Track } from "../lib/catalog";
 import { getEngine, useEngine } from "../lib/engine";
 import { resumeImports } from "../lib/importer";
 import { fromYouTube } from "../lib/outside";
+import { landed, morph, watchPresses } from "../lib/morph";
 import { go, usePath } from "../lib/nav";
 import { radio } from "../lib/similar";
 import { applyLook, pushRecent, setSettings, toggleLike, userStore } from "../lib/userdata";
@@ -106,11 +108,17 @@ export default function MusicApp({ path: first }: { path: string }) {
   useEffect(() => engine.setCrossfade(settings.crossfade), [engine, settings.crossfade]);
   useEffect(() => engine.setAutoplay(settings.autoplay), [engine, settings.autoplay]);
   useEffect(() => engine.setVolume(settings.volume), [engine, settings.volume]);
-  useEffect(() => engine.setSpeed(settings.speed), [engine, settings.speed]);
 
   const live = engine.live();
   const deck = s.decks[live];
   const track = deck.track;
+  const sound = track ? user.sounds[track.id] : undefined;
+  const speed = sound?.speed ?? settings.speed;
+  useEffect(() => engine.setSpeed(speed), [engine, speed]);
+  const trackId = track?.id;
+  useEffect(() => {
+    if (trackId) engine.newSong(userStore.get().sounds[trackId]?.times ?? 1);
+  }, [engine, trackId]);
   const anyPlaying = s.decks[0].playing || s.decks[1].playing;
   const likes = useMemo(() => new Set(user.likes), [user.likes]);
   const showVideo = video || (!!track && fromYouTube(track));
@@ -129,8 +137,10 @@ export default function MusicApp({ path: first }: { path: string }) {
     if (tb) fetchLyrics(tb);
   }, [ta, tb]);
 
+  useEffect(watchPresses, []);
   useLayoutEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
+    landed();
   }, [shown]);
   useEffect(() => {
     if (page === "/search" || page === "/youtube") document.getElementById("app-search")?.focus({ preventScroll: true });
@@ -139,6 +149,12 @@ export default function MusicApp({ path: first }: { path: string }) {
   const visit = useCallback((to: string) => {
     setSheet(false);
     go(to);
+  }, []);
+  // The small player grows into the big one and back. YouTube's video can't be part of that.
+  const showSheet = useCallback((open: boolean) => {
+    const change = () => flushSync(() => setSheet(open));
+    if (document.querySelector(".yt-host.on, #video-spot")) change();
+    else morph("player", change);
   }, []);
 
   const actions = useMemo<Actions>(
@@ -190,8 +206,8 @@ export default function MusicApp({ path: first }: { path: string }) {
         p: () => engine.prev(),
         l: () => now && toggleLike(now.id),
         q: () => visit("/queue"),
-        f: () => setSheet((x) => !x),
-        escape: () => setSheet(false),
+        f: () => showSheet(!document.querySelector(".sheet.open")),
+        escape: () => document.querySelector(".sheet.open") && showSheet(false),
         "/": () => visit("/search"),
       };
       const k = e.key.toLowerCase();
@@ -202,7 +218,7 @@ export default function MusicApp({ path: first }: { path: string }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [engine, visit, settings.shortcuts]);
+  }, [engine, visit, showSheet, settings.shortcuts]);
 
   // ----- Media Session -----
   useEffect(() => {
@@ -239,7 +255,7 @@ export default function MusicApp({ path: first }: { path: string }) {
     set("seekto", (d) => d.seekTime != null && engine.seek(engine.live(), d.seekTime));
   }, [engine, anyPlaying]);
 
-  const closeSheet = useCallback(() => setSheet(false), []);
+  const closeSheet = useCallback(() => showSheet(false), [showSheet]);
   const artist = page === "/artist" ? ARTIST_BY_NAME.get(query.get("name") ?? "") : undefined;
 
   const other = () => {
@@ -321,7 +337,7 @@ export default function MusicApp({ path: first }: { path: string }) {
             </main>
 
             {track && (
-              <div className="mini glass" onClick={() => setSheet(true)}>
+              <div className="mini glass" onClick={() => showSheet(true)}>
                 <button type="button" className="mini-open" aria-label="Open player">
                   <Art track={track} />
                   <span className="mini-text">
@@ -351,6 +367,7 @@ export default function MusicApp({ path: first }: { path: string }) {
               shuffle={s.shuffle}
               repeat={s.repeat}
               settings={settings}
+              sound={sound}
               playlists={user.playlists}
               video={showVideo}
               onVideo={setVideo}
