@@ -17,9 +17,13 @@ android {
         applicationId = "app.wubz.player"
         minSdk = 26
         targetSdk = 36
-        // The update check builds an "old" version with -PoldVersion.
-        versionCode = if (project.hasProperty("oldVersion")) 1 else 7
-        versionName = if (project.hasProperty("oldVersion")) "0.0.1" else "0.5.2"
+        versionCode = 8
+        versionName = "0.5.3"
+        // Where updates come from. The update check builds an old version that asks the test computer instead.
+        val old = project.hasProperty("oldVersion")
+        if (old) { versionCode = 1; versionName = "0.0.1" }
+        buildConfigField("String", "UPDATES", if (old) "\"http://10.0.2.2:8000\"" else "\"https://wubz.anushrut.com.np\"")
+        manifestPlaceholders["cleartext"] = "$old"
     }
     compileOptions {
         // NewPipeExtractor uses Java APIs that older Android versions lack.
@@ -27,7 +31,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     signingConfigs {
         if (key != null) create("permanent") {
             storeFile = File(keyFolder, key.getProperty("storeFile"))

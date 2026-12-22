@@ -371,12 +371,18 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithText("Update now").assertExists()
         shot("update")
+        // Without the user's OK for installs, nothing is downloaded yet.
+        compose.onNodeWithText("Update now").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Allow").assertExists()
+        assertEquals(Getting.Allow, model.getting)
+        shot("update-allow")
         compose.onNodeWithText("Later").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("New version available").assertExists()
         compose.onNodeWithText("Update").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Update now").assertExists()
+        compose.onNodeWithText("Allow").assertExists()
     }
 
     @Test

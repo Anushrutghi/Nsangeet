@@ -1,8 +1,12 @@
 package app.wubz.player
 
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,10 +23,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import androidx.core.content.pm.PackageInfoCompat
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -31,6 +36,10 @@ sealed interface Getting {
     data object No : Getting
     /** From 0 to 1. */
     data class Loading(val part: Float) : Getting
+    /** Android wants the user to allow installs by WUBZ, once. */
+    data object Allow : Getting
+    /** Android is putting the new version in place. WUBZ closes when it is done. */
+    data object Installing : Getting
     data class Ready(val file: File) : Getting
     data object Failed : Getting
 }
@@ -66,16 +75,52 @@ fun download(client: OkHttpClient, url: String, file: File, progress: (Float) ->
 fun versionIn(context: Context, file: File): Long =
     context.packageManager.getPackageArchiveInfo(file.path, 0)?.takeIf { it.packageName == context.packageName }?.let(PackageInfoCompat::getLongVersionCode) ?: 0
 
-/** Opens Android's own installer, which asks before it installs. */
+/** What Android said about an install that didn't go through; null while there is nothing to say. */
+val installAnswer = MutableStateFlow<Int?>(null)
+
+/**
+ * Puts the new version in place from inside the app. From Android 12 on, an app may update itself
+ * without a question; before that, Android asks in a small window. Blocks.
+ */
 fun install(context: Context, file: File) {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-    val open = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(open) }.onFailure { inBrowser(context) }
+    val installer = context.packageManager.packageInstaller
+    installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } } // left over from an earlier try
+    val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+    params.setAppPackageName(context.packageName)
+    params.setSize(file.length())
+    if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+    val id = installer.createSession(params)
+    installer.openSession(id).use { session ->
+        session.openWrite("wubz", 0, file.length()).use { out ->
+            file.inputStream().use { it.copyTo(out) }
+            session.fsync(out)
+        }
+        // Android adds its answer to this intent, so it has to be mutable. It can only reach the class named here.
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        session.commit(PendingIntent.getBroadcast(context, id, Intent(context, InstallAnswer::class.java), flags).intentSender)
+    }
+}
+
+/** Hears from Android how the install goes. */
+class InstallAnswer : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            val ask = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
+            if (ask != null && runCatching { context.startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+            installAnswer.value = PackageInstaller.STATUS_FAILURE
+        } else if (status != PackageInstaller.STATUS_SUCCESS) installAnswer.value = status
+    }
+}
+
+/** The page where the user allows WUBZ to install its updates. */
+private fun allowInstalls(context: Context) {
+    runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))) }
+        .onFailure { inBrowser(context) }
 }
 
 private fun inBrowser(context: Context) {
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$SITE/wubz.apk"))) }
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("${BuildConfig.UPDATES}/wubz.apk"))) }
 }
 
 /** Shown when WUBZ opens and the website has a newer version. */
@@ -88,9 +133,11 @@ fun UpdateSheet(model: AppModel, version: String, onLater: () -> Unit) {
         Text(
             when (getting) {
                 Getting.No -> "WUBZ $version is ready. You have ${model.version}. Your likes and playlists stay."
+                Getting.Allow -> "Android needs your OK once: turn on “Allow from this source”, then come back. Later updates won’t ask."
+                Getting.Installing -> "Installing. WUBZ closes for a moment when it is done: just open it again."
                 is Getting.Loading -> "Downloading: ${(getting.part * 100).toInt()}%"
-                is Getting.Ready -> "Downloaded. Android asks once more before it installs. If it asks to allow WUBZ to install apps, turn that on and go back."
-                Getting.Failed -> "The download didn’t work. Check your connection and try again."
+                is Getting.Ready -> "Downloaded and ready to install."
+                Getting.Failed -> "The update didn’t work. Check your connection and try again."
             },
             color = Wubz.Dim, fontSize = 15.sp, lineHeight = 21.sp,
         )
@@ -100,14 +147,15 @@ fun UpdateSheet(model: AppModel, version: String, onLater: () -> Unit) {
         Row(Modifier.padding(bottom = 10.dp), Arrangement.spacedBy(10.dp)) {
             when (getting) {
                 Getting.No -> Pill("Update now", selected = true) { model.getUpdate() }
-                is Getting.Loading -> {}
-                is Getting.Ready -> Pill("Install", selected = true) { install(context, getting.file) }
+                Getting.Allow -> Pill("Allow", selected = true) { allowInstalls(context) }
+                is Getting.Loading, Getting.Installing -> {}
+                is Getting.Ready -> Pill("Install", selected = true) { model.getUpdate() }
                 Getting.Failed -> {
                     Pill("Try again", selected = true) { model.getUpdate() }
                     Pill("Use the browser") { inBrowser(context) }
                 }
             }
-            Pill(if (getting is Getting.Loading) "Hide" else "Later", onClick = onLater)
+            if (getting != Getting.Installing) Pill(if (getting is Getting.Loading) "Hide" else "Later", onClick = onLater)
         }
     }
 }

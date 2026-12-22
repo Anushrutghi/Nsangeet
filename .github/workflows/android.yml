@@ -70,7 +70,7 @@ jobs:
           target: google_apis
           working-directory: android
           script: |
-            ./update-test.sh apk/app-old.apk
+            ./update-test.sh apk/app-old.apk apk/app-release.apk
             ./smoke-test.sh apk/app-release.apk
       - if: always()
         uses: actions/upload-artifact@v4
