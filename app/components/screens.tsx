@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useContext, useDeferredValue, useMemo, useRef, useState } from "react";
+import { memo, useDeferredValue, useMemo, useState } from "react";
 import {
   CATALOG,
   LANGS,
@@ -19,7 +19,7 @@ import {
   SearchNavIcon,
   ShuffleIcon,
 } from "./icons";
-import { Art, NowCtx, SectionHead, TrackCard, TrackRow, useActions } from "./ui";
+import { SectionHead, TrackCard, TrackRow, useActions } from "./ui";
 
 // ---------- helpers ----------
 
@@ -68,19 +68,17 @@ export const ARTIST_BY_NAME = new Map(ARTISTS.map((a) => [a.name, a]));
 
 function Carousel({
   title,
-  sub,
   tracks,
   from,
 }: {
   title: string;
-  sub?: string;
   tracks: Track[];
   from: string;
 }) {
   if (!tracks.length) return null;
   return (
     <section className="section">
-      <SectionHead title={title} sub={sub} />
+      <SectionHead title={title} />
       <div className="carousel">
         {tracks.map((t) => (
           <TrackCard key={t.id} track={t} list={tracks} from={from} />
@@ -90,89 +88,11 @@ function Carousel({
   );
 }
 
-/** One song each from the first few artists, so the cover deck has variety. */
-function headliners(lang: Lang, n: number) {
-  const seen = new Set<string>();
-  return BY_LANG[lang]
-    .filter((t) => {
-      const who = primaryArtist(t.artist);
-      return !seen.has(who) && !!seen.add(who);
-    })
-    .slice(0, n);
-}
-
-/** Swipeable deck of covers. Tap a side cover to bring it forward. */
-function CoverDeck({ tracks }: { tracks: Track[] }) {
-  const a = useActions();
-  const now = useContext(NowCtx);
-  const [i, setI] = useState(0);
-  const [dir, setDir] = useState<1 | -1>(1);
-  const from = useRef<number | null>(null);
-  const swiped = useRef(false);
-  const n = tracks.length;
-  const half = Math.floor(n / 2);
-  const mid = tracks[i];
-  const go = (by: number) => {
-    setDir(by < 0 ? -1 : 1);
-    setI((v) => (v + by + n) % n);
-  };
-  return (
-    <section className="cover-deck" aria-label="Featured songs">
-      <div
-        className="covers"
-        onPointerDown={(e) => {
-          from.current = e.clientX;
-          swiped.current = false;
-        }}
-        onPointerUp={(e) => {
-          const dx = from.current == null ? 0 : e.clientX - from.current;
-          from.current = null;
-          if (Math.abs(dx) < 36) return;
-          swiped.current = true;
-          go(dx < 0 ? 1 : -1);
-        }}
-        onPointerCancel={() => {
-          from.current = null;
-        }}
-      >
-        {tracks.map((t, k) => {
-          const o = ((k - i + n + half) % n) - half;
-          const far = Math.abs(o);
-          return (
-            <button
-              key={t.id}
-              type="button"
-              className="cover"
-              style={{ "--o": o, "--far": far, zIndex: 10 - far } as React.CSSProperties}
-              aria-label={o === 0 ? `Play ${t.title}` : `Show ${t.title}`}
-              tabIndex={far > 1 ? -1 : 0}
-              onClick={() => {
-                if (swiped.current) swiped.current = false;
-                else if (o === 0) a.play(tracks, t, "Featured");
-                else go(o);
-              }}
-            >
-              <Art track={t} big />
-            </button>
-          );
-        })}
-      </div>
-      <div className="cover-meta" key={mid.id} style={{ "--dir": dir } as React.CSSProperties}>
-        <h1>{mid.title}</h1>
-        <p>{mid.artist}</p>
-      </div>
-      <button type="button" className="pill primary" onClick={() => a.play(tracks, mid, "Featured")}>
-        <PlayIcon size={22} /> {now === mid.id ? "Play again" : "Play"}
-      </button>
-    </section>
-  );
-}
-
 function ArtistStrip({ artists }: { artists: ArtistInfo[] }) {
   const a = useActions();
   return (
     <section className="section">
-      <SectionHead title="Artists" sub="Tap to open" />
+      <SectionHead title="Artists" />
       <div className="carousel artists">
         {artists.map((ar) => (
           <button
@@ -211,7 +131,7 @@ function PlaylistStrip() {
   if (!PLAYLISTS.length) return null;
   return (
     <section className="section">
-      <SectionHead title="Your playlists" sub="Imported from Spotify" />
+      <SectionHead title="Your playlists" />
       <div className="carousel">
         {PLAYLISTS.map((p) => (
           <button
@@ -333,13 +253,6 @@ export const Home = memo(function Home({
   recents: string[];
   likes: string[];
 }) {
-  const featured = useMemo(
-    () =>
-      lang === "all"
-        ? interleave(headliners("ne", 3), headliners("hi", 2), headliners("en", 2))
-        : headliners(lang, 7),
-    [lang],
-  );
   const quick = useMemo(() => {
     const src =
       lang === "all"
@@ -380,28 +293,24 @@ export const Home = memo(function Home({
       return [
         {
           title: "नेपाली Top Hits",
-          sub: "Nepali",
           tracks: BY_LANG.ne.slice(0, 24),
         },
         {
           title: "Bollywood Hits",
-          sub: "हिन्दी",
           tracks: BY_LANG.hi.slice(0, 24),
         },
         {
           title: "Global Hits",
-          sub: "English",
           tracks: BY_LANG.en.slice(0, 24),
         },
         {
           title: "Fresh finds",
-          sub: "Deeper cuts",
           tracks: seeded(CATALOG, 99).slice(0, 24),
         },
       ];
     return artists
       .slice(0, 6)
-      .map((a) => ({ title: a.name, sub: "Artist mix", tracks: a.tracks }));
+      .map((a) => ({ title: a.name, tracks: a.tracks }));
   }, [lang, artists]);
 
   return (
@@ -409,18 +318,16 @@ export const Home = memo(function Home({
       <LangChips value={lang} onChange={onLang} />
 
       <div className="lang-swap" key={lang}>
-        <CoverDeck tracks={featured} />
         {recentTracks.length > 0 && (
           <Carousel
             title="Listen again"
-            sub="Recently played"
             tracks={recentTracks}
             from="Listen again"
           />
         )}
 
         <section className="section">
-          <SectionHead title="Quick picks" sub="Start a mix" />
+          <SectionHead title="Quick picks" />
           <div className="quick-grid">
             {quick.map((t) => (
               <TrackRow key={t.id} track={t} list={quick} from="Quick picks" />
@@ -434,7 +341,6 @@ export const Home = memo(function Home({
           <Carousel
             key={r.title}
             title={r.title}
-            sub={r.sub}
             tracks={r.tracks}
             from={r.title}
           />
@@ -445,7 +351,6 @@ export const Home = memo(function Home({
         {likedTracks.length > 0 && (
           <Carousel
             title="Your likes"
-            sub="Liked songs"
             tracks={likedTracks}
             from="Liked songs"
           />
@@ -455,7 +360,6 @@ export const Home = memo(function Home({
           <Carousel
             key={r.title}
             title={r.title}
-            sub={r.sub}
             tracks={r.tracks}
             from={r.title}
           />
@@ -520,20 +424,19 @@ export const SearchScreen = memo(function SearchScreen() {
 
       {!dq.trim() && (
         <section className="section">
-          <SectionHead title="Browse" sub="Moods & languages" />
+          <SectionHead title="Browse" />
           <div className="browse-grid">
             {(
               [
-                ["नेपाली", "ne", "#c0392b"],
-                ["हिन्दी", "hi", "#d68910"],
-                ["English", "en", "#2e86c1"],
+                ["नेपाली", "ne"],
+                ["हिन्दी", "hi"],
+                ["English", "en"],
               ] as const
-            ).map(([label, l, c]) => (
+            ).map(([label, l]) => (
               <button
                 key={l}
                 type="button"
                 className="browse-tile"
-                style={{ background: c }}
                 onClick={() => {
                   const list = BY_LANG[l];
                   a.play(list, list[0], `${label} hits`);
@@ -546,7 +449,6 @@ export const SearchScreen = memo(function SearchScreen() {
             <button
               type="button"
               className="browse-tile"
-              style={{ background: "#7d3c98" }}
               onClick={() => {
                 const mix = seeded(CATALOG, Date.now() % 100000);
                 a.play(mix, mix[0], "Shuffle all");
@@ -689,10 +591,10 @@ export const LibraryScreen = memo(function LibraryScreen({
           <span>
             {upNext ? (
               <>
-                Next on the other deck: <b>{upNext.title}</b>
+                Next: <b>{upNext.title}</b>
               </>
             ) : (
-              "AutoMix keeps playing from your current list"
+              "Plays on from your current list"
             )}
           </span>
           {queue.length > 0 && (
@@ -760,8 +662,7 @@ export const ArtistScreen = memo(function ArtistScreen({
     <div className="screen artist-page">
       <div className="artist-hero">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={thumb(artist.tracks[0], "hq")} alt="" />
-        <div className="artist-hero-fade" />
+        <img src={thumb(artist.tracks[0])} alt="" />
         <button
           type="button"
           className="icon-btn back"

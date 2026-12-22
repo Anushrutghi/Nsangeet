@@ -1,15 +1,14 @@
 "use client";
 
-import { createContext, memo, useContext, useEffect, useState } from "react";
+import { createContext, memo, useContext, useState } from "react";
 import { createPortal } from "react-dom";
-import { LANG_SHORT, thumb, type Track } from "../lib/catalog";
+import { thumb, type Track } from "../lib/catalog";
 import { HeartIcon, MoreIcon, PlayIcon, PlayNextIcon, PlusIcon } from "./icons";
 
 export type Actions = {
   play: (list: Track[], t: Track, from: string) => void;
   playNext: (t: Track) => void;
   enqueue: (t: Track) => void;
-  loadDeck: (t: Track, d: 0 | 1) => void;
   like: (id: string) => void;
   openArtist: (name: string) => void;
   openPlaylist: (id: string) => void;
@@ -31,88 +30,6 @@ export function Art({ track, big = false, className = "" }: { track: Track; big?
     <span className={`art ${big ? "big" : ""} ${className}`}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={thumb(track, big ? "hq" : "mq")} alt="" loading="lazy" decoding="async" draggable={false} />
-    </span>
-  );
-}
-
-/**
- * Full-bleed colour taken from the cover. A new colour fades in over the old
- * one, so only opacity animates.
- */
-export function Flood({ h, s }: { h: number; s: number }) {
-  const [cur, setCur] = useState({ h, s });
-  const [prev, setPrev] = useState<{ h: number; s: number } | null>(null);
-  if (cur.h !== h || cur.s !== s) {
-    setPrev(cur);
-    setCur({ h, s });
-  }
-  const tint = (c: { h: number; s: number }) => ({ "--h": c.h, "--s": `${c.s}%` }) as React.CSSProperties;
-  return (
-    <div className="flood" aria-hidden="true">
-      {prev && <i style={tint(prev)} />}
-      <i key={`${cur.h}-${cur.s}`} className="in" style={tint(cur)} />
-    </div>
-  );
-}
-
-/** A cover as a record sleeve; the record slides out while the song plays. */
-function Sleeve({ track }: { track: Track }) {
-  return (
-    <span className="sleeve">
-      <span className="disc">
-        <span className="disc-spin">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={thumb(track)} alt="" draggable={false} />
-        </span>
-      </span>
-      <Art track={track} big />
-    </span>
-  );
-}
-
-/**
- * Cover art that animates song changes: the old cover slides out while the
- * new one slides in (direction follows next / previous).
- */
-export function SwapArt({
-  track,
-  big = false,
-  className = "",
-  stackClass = "",
-  dir = 1,
-  record = false,
-}: {
-  track: Track;
-  big?: boolean;
-  className?: string;
-  stackClass?: string;
-  dir?: 1 | -1;
-  /** Show the cover as a sleeve with a record in it. */
-  record?: boolean;
-}) {
-  const [cur, setCur] = useState(track);
-  const [out, setOut] = useState<{ t: Track; dir: 1 | -1 } | null>(null);
-  const [inDir, setInDir] = useState<1 | -1>(dir);
-  if (track.id !== cur.id) {
-    setOut({ t: cur, dir });
-    setInDir(dir);
-    setCur(track);
-  }
-  useEffect(() => {
-    if (!out) return;
-    const id = window.setTimeout(() => setOut(null), 650);
-    return () => window.clearTimeout(id);
-  }, [out]);
-  return (
-    <span className={`swap-stack ${stackClass}`}>
-      {out && (
-        <span className="swap-out" key={`o-${out.t.id}`} style={{ "--dir": out.dir } as React.CSSProperties}>
-          {record ? <Sleeve track={out.t} /> : <Art track={out.t} big={big} />}
-        </span>
-      )}
-      <span className={`swap-in ${out ? "go" : ""} ${className}`} key={cur.id} style={{ "--dir": inDir } as React.CSSProperties}>
-        {record ? <Sleeve track={track} /> : <Art track={track} big={big} />}
-      </span>
     </span>
   );
 }
@@ -162,13 +79,6 @@ function TrackMenu({ track, onClose }: { track: Track; onClose: () => void }) {
         <button type="button" role="menuitem" onClick={run(() => a.openArtist(track.artist))}>
           <span className="menu-ic">♪</span> Go to artist
         </button>
-        <div className="menu-sep" />
-        <button type="button" role="menuitem" onClick={run(() => a.loadDeck(track, 0))}>
-          <span className="deck-dot a">A</span> Load on deck A
-        </button>
-        <button type="button" role="menuitem" onClick={run(() => a.loadDeck(track, 1))}>
-          <span className="deck-dot b">B</span> Load on deck B
-        </button>
       </div>
     </>,
     host
@@ -201,7 +111,6 @@ export const TrackRow = memo(function TrackRow({ track, list, from, index, extra
           <span className="row-title">{track.title}</span>
           <span className="row-sub">
             {liked && <HeartIcon size={12} filled />}
-            <span className={`lang ${track.lang}`}>{LANG_SHORT[track.lang]}</span>
             {track.artist}
           </span>
         </span>
@@ -239,14 +148,10 @@ export const TrackCard = memo(function TrackCard({ track, list, from }: { track:
   );
 });
 
-export function SectionHead({ title, sub, action }: { title: string; sub?: string; action?: React.ReactNode }) {
+export function SectionHead({ title }: { title: string }) {
   return (
     <div className="section-head">
-      <div>
-        {sub && <div className="section-sub">{sub}</div>}
-        <h2>{title}</h2>
-      </div>
-      {action}
+      <h2>{title}</h2>
     </div>
   );
 }

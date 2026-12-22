@@ -1,5 +1,5 @@
 /* WUBZ service worker — network-first with app-shell cache fallback. */
-const CACHE = "wubz-v1";
+const CACHE = "wubz-v2";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -28,9 +28,6 @@ self.addEventListener("fetch", (event) => {
 
   // Never cache cross-origin (YouTube iframe, LRCLIB via our API, etc.)
   if (url.origin !== self.location.origin) return;
-
-  // The catalog's terms rule out offline copies; audio files are too big to keep.
-  if (url.pathname.startsWith("/api/songs") || url.pathname.startsWith("/music/")) return;
 
   // Navigation: network first, fall back to cached shell for offline start.
   if (request.mode === "navigate") {

@@ -11,12 +11,11 @@ type Props = {
   track: Track | null;
   time: number;
   videoDuration: number;
-  deckLabel: string;
   playing: boolean;
   rate: number;
 };
 
-function Lyrics({ track, time, videoDuration, deckLabel, playing, rate }: Props) {
+function Lyrics({ track, time, videoDuration, playing, rate }: Props) {
   const [state, setState] = useState<{
     id: string;
     status: "loading" | "ok" | "missing";
@@ -83,18 +82,6 @@ function Lyrics({ track, time, videoDuration, deckLabel, playing, rate }: Props)
   return (
     <section className="panel lyrics">
       <header className="panel-head">
-        <div>
-          <div className="panel-title">Lyrics · गीत</div>
-          <div className="panel-sub swap-text" key={track?.id ?? "none"}>
-            {track ? (
-              <>
-                <span className="deck-chip">{deckLabel}</span> {track.title} — {track.artist}
-              </>
-            ) : (
-              "Load a track to see lyrics"
-            )}
-          </div>
-        </div>
         {lines && lines.length > 0 && (
           <div className="sync-nudge" title="Shift lyric timing">
             <button type="button" onClick={() => setOffset(-0.5)} aria-label="Lyrics earlier">
@@ -116,7 +103,7 @@ function Lyrics({ track, time, videoDuration, deckLabel, playing, rate }: Props)
         {!track && <div className="lyrics-empty">♪</div>}
         {track && !current && <div className="lyrics-empty">Finding lyrics…</div>}
         {current?.status === "missing" && (
-          <div className="lyrics-empty">No lyrics found for this one — enjoy the beat ♪</div>
+          <div className="lyrics-empty">No lyrics for this song</div>
         )}
         {lines && lines.length > 0 &&
           lines.map((l, i) => (
@@ -124,7 +111,6 @@ function Lyrics({ track, time, videoDuration, deckLabel, playing, rate }: Props)
               key={`${current?.id}-${i}`}
               ref={i === active ? activeRef : undefined}
               className={`lyric ${i === active ? "on" : i < active ? "past" : ""}`}
-              style={{ "--i": Math.min(i, 12) } as React.CSSProperties}
             >
               {l.text}
             </div>
@@ -134,7 +120,6 @@ function Lyrics({ track, time, videoDuration, deckLabel, playing, rate }: Props)
             <div
               key={`${current?.id}-${i}`}
               className="lyric plain"
-              style={{ "--i": Math.min(i, 12) } as React.CSSProperties}
             >
               {l || "\u00a0"}
             </div>
