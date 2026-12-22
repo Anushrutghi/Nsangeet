@@ -32,17 +32,12 @@ cd android
 ./gradlew testDebugUnitTest assembleRelease
 ```
 
-The APK is written to `android/app/build/outputs/apk/release/`. With the
-permanent key in `~/signing-key` (or the folder in `WUBZ_KEY_DIR`) it is signed for
-release. Without it, as on GitHub, it gets a test key: don't publish that one, because phones
-refuse updates signed with another key. Never commit the key, and keep a copy off this computer.
+The APK is written to `android/app/build/outputs/apk/release/`. It is signed with a test key,
+which is fine for your own phone. Android only installs an update that is signed with the same
+key as the app it replaces, so use your own permanent key if you share your version, and never
+commit it.
 
-To check: `apksigner verify --print-certs app-release.apk` must show SHA-256
-`f93a69c090013303fb3ba085eec53187f7bc1c9d6dd3a1113a8a4c223b2b89e2`.
-
-The website offers the app in Settings as `public/wubz.apk`. After a new release build, copy
-`android/app/build/outputs/apk/release/app-release.apk` over it and put the new
-`versionCode` and `versionName` in `public/app.json`. The website shows that version, and the
-app reads the file each time it opens, offers the update, downloads it and
-puts it in place. Android 12 and newer ask nothing after the user allowed it once; older versions
-ask each time. (0.5.2 opens Android's installer; 0.4.0 and 0.5.0 open the download in the browser instead; 0.3.0 and older don't check.)
+The website offers the app in Settings as `public/wubz.apk`, with its version in
+`public/app.json`. The app reads that file when it opens and offers a newer version. Your own
+version should ask your own website: change `UPDATES` in `android/app/build.gradle.kts` and
+`SITE` in `AppModel.kt`.
