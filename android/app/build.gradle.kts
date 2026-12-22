@@ -1,8 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// The permanent signing key stays outside the project, see docs/DEPLOY.md.
+val keyFolder = File(System.getenv("WUBZ_KEY_DIR") ?: "${System.getProperty("user.home")}/WUBZ-signing-key")
+val key = File(keyFolder, "key.properties").takeIf { it.exists() }?.let { file -> Properties().apply { file.inputStream().use(::load) } }
 
 android {
     namespace = "app.wubz.player"
@@ -11,8 +17,8 @@ android {
         applicationId = "app.wubz.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
     compileOptions {
         // NewPipeExtractor uses Java APIs that older Android versions lack.
@@ -21,12 +27,20 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    signingConfigs {
+        if (key != null) create("permanent") {
+            storeFile = File(keyFolder, key.getProperty("storeFile"))
+            storePassword = key.getProperty("password")
+            keyAlias = key.getProperty("keyAlias")
+            keyPassword = key.getProperty("password")
+        }
+    }
     buildTypes {
         release {
             // Not shrunk: the YouTube library loads parts of itself by name.
             isMinifyEnabled = false
-            // Until there is a permanent key. Updates need the same key every time.
-            signingConfig = signingConfigs.getByName("debug")
+            // Updates need the same key every time. Without it, this is a test build: don't publish it.
+            signingConfig = signingConfigs.getByName(if (key != null) "permanent" else "debug")
         }
     }
     // The song list is shared with the website.

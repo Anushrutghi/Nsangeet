@@ -32,8 +32,13 @@ cd android
 ./gradlew testDebugUnitTest assembleRelease
 ```
 
-The APK is written to `android/app/build/outputs/apk/release/`. It is signed with the debug
-key. For a public release, sign with your own key, and never commit it.
+The APK is written to `android/app/build/outputs/apk/release/`. With the
+permanent key in `~/WUBZ-signing-key` (or the folder in `WUBZ_KEY_DIR`) it is signed for
+release. Without it, as on GitHub, it gets a test key: don't publish that one, because phones
+refuse updates signed with another key. Never commit the key, and keep a copy off this computer.
+
+To check: `apksigner verify --print-certs app-release.apk` must show SHA-256
+`f93a69c090013303fb3ba085eec53187f7bc1c9d6dd3a1113a8a4c223b2b89e2`.
 
 The website offers the app in Settings as `public/wubz.apk`. After a new release build, copy
 `android/app/build/outputs/apk/release/app-release.apk` over it and update the version in
