@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -76,7 +77,7 @@ class MainActivity : ComponentActivity() {
                     show(it)
                 }
                 .onFailure { status = "Could not start the player: ${it.message}" }
-        }, mainExecutor)
+        }, ContextCompat.getMainExecutor(this))
     }
 
     override fun onStop() {
