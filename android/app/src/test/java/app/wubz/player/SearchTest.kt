@@ -73,6 +73,23 @@ class SearchTest {
     }
 
     @Test
+    fun updatesAreSavedOnlyWhenWhole() {
+        val server = MockWebServer()
+        val url = server.url("/wubz.apk").toString()
+        val file = java.io.File(java.nio.file.Files.createTempDirectory("wubz").toFile(), "update/wubz.apk")
+        val body = "x".repeat(300_000)
+        server.enqueue(MockResponse().setBody(body).setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        assertTrue(runCatching { download(OkHttpClient(), url, file) {} }.isFailure)
+        assertFalse(file.exists())
+        server.enqueue(MockResponse().setBody(body))
+        val parts = mutableListOf<Float>()
+        download(OkHttpClient(), url, file) { parts += it }
+        assertEquals(300_000L, file.length())
+        assertEquals(1f, parts.last(), 0.01f)
+        server.shutdown()
+    }
+
+    @Test
     fun importsOnlyWhatIsSurelyTheSameSong() {
         fun best(track: SpotifyTrack, vararg songs: Song) = Spotify(OkHttpClient(), { _, _, _ -> Results(songs.toList(), null) }).match(track)?.id
         val maya = SpotifyTrack("Lekaki He Maya", "Kandara", 236)

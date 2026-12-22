@@ -170,7 +170,7 @@ fun HomeScreen(model: AppModel, onSearch: () -> Unit) {
                 Icon(Icons.Search, null, tint = Wubz.Dim)
                 OneLine("Search songs, artists or paste a link", Wubz.Dim, 15)
             }
-            model.update?.let { UpdateBar(it) }
+            model.update?.let { UpdateBar(it) { model.offering = true } }
         }
         item { Hero(model, hits) }
         item {
@@ -194,8 +194,7 @@ fun HomeScreen(model: AppModel, onSearch: () -> Unit) {
 
 /** Tells that the website has a newer app. Android asks before it installs. */
 @Composable
-private fun UpdateBar(version: String) {
-    val context = LocalContext.current
+private fun UpdateBar(version: String, onClick: () -> Unit) {
     Row(
         Modifier.padding(16.dp, 6.dp).fillMaxWidth().clip(Wubz.Corner).background(Wubz.Surface).padding(16.dp, 12.dp),
         Arrangement.spacedBy(12.dp),
@@ -203,14 +202,10 @@ private fun UpdateBar(version: String) {
     ) {
         Column(Modifier.weight(1f)) {
             OneLine("New version available", weight = FontWeight.Bold)
-            Text("WUBZ $version. Download it, then open the file to install.", color = Wubz.Dim, fontSize = 13.sp)
+            Text("WUBZ $version. Your likes and playlists stay.", color = Wubz.Dim, fontSize = 13.sp)
         }
-        Pill("Update", selected = true) { getUpdate(context) }
+        Pill("Update", selected = true) { onClick() }
     }
-}
-
-fun getUpdate(context: Context) {
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$SITE/wubz.apk"))) }
 }
 
 @Composable

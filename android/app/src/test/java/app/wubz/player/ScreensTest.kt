@@ -54,6 +54,7 @@ class ScreensTest {
         shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), Binder())
         model = AppModel(app)
         model.settings.motion = false
+        model.checked = System.currentTimeMillis() // no question to the website
     }
 
     private fun shot(name: String) {
@@ -361,6 +362,21 @@ class ScreensTest {
         store.changeImport("playlist/abc") { if (it.track == gone) it.copy(song = model.catalog.songs[9], missing = false) else it }
         assertEquals(kept + model.catalog.songs[9], list().songs)
         store.removePlaylist(list().id)
+    }
+
+    @Test
+    fun aNewVersionIsOfferedWhenTheAppOpens() {
+        compose.setContent { WubzApp(model, opening = false) }
+        compose.runOnUiThread { model.offer("9.9.9") }
+        compose.waitForIdle()
+        compose.onNodeWithText("Update now").assertExists()
+        shot("update")
+        compose.onNodeWithText("Later").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("New version available").assertExists()
+        compose.onNodeWithText("Update").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Update now").assertExists()
     }
 
     @Test

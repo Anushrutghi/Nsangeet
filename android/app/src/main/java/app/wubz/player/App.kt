@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -161,7 +162,12 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
     fun open(p: Page) { if (pages.lastOrNull() != p) pages = pages + p; playerOpen = false }
     fun back() { pages = pages.dropLast(1) }
 
-    LaunchedEffect(Unit) { model.resumeImports(); model.checkForUpdate() }
+    LaunchedEffect(Unit) { model.resumeImports() }
+    LifecycleStartEffect(Unit) { model.opened(); onStopOrDispose {} }
+    LaunchedEffect(model.offering, showOpening) {
+        if (model.offering && !showOpening) sheet = { model.update?.let { v -> UpdateSheet(model, v) { sheet = null } } }
+        if (!showOpening) model.offering = false
+    }
     LaunchedEffect(model.opened) {
         model.opened?.let { open(Page.Songs(it)); model.openedShown() }
     }
