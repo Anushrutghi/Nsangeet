@@ -2,7 +2,7 @@
 
 # WUBZ
 
-**Music. Unlimited.** An open music player for the web, with an Android app in the making.
+**Music. Unlimited.** An open music player for the web, with an Android app.
 
 🎧 **Live:** https://wubz.anushrut.com.np/
 
@@ -12,8 +12,9 @@
 * **Search.** Songs, artists and playlists on WUBZ, plus YouTube. Paste any YouTube link to play it.
 * **Playlists.** Create, reorder, sort, share and duplicate. Paste a public Spotify link and it becomes your playlist (first 100 songs), or import a list or CSV file.
 * **Player.** Queue, shuffle, repeat, crossfade, speed, sleep timer, video, lyrics, and playlist switching without leaving the player.
+* **Your sound for each song.** Speed up to 2×, play a song more times, or loop the part you like. WUBZ can remember it for one song.
 * **Remix.** Only the best part of each song, mixed non-stop.
-* **Android app.** Download it in Settings. It keeps playing with the screen off.
+* **Android app.** The same pages and playlists as the website, and it keeps playing with the screen off. Its Sound tab adds a 10-band equalizer, bass, karaoke, 8D and other effects. Download it in Settings.
 * **Settings.** Themes and accent colors, playback, privacy, backup and restore, keyboard shortcuts.
 
 Likes, playlists and history stay on your device. There are no accounts.

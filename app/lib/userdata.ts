@@ -21,6 +21,9 @@ export type Playlist = {
   wanted?: Wanted[];
 };
 
+/** How one song sounds, when it isn't like the others. The Android app keeps more in here, so the rest is passed along. */
+export type Sound = { speed: number; times: number; [more: string]: unknown };
+
 export type Play = { id: string; at: number };
 
 export type Settings = {
@@ -61,6 +64,8 @@ export type UserData = {
   searches: string[];
   /** Songs that aren't in the catalog, such as YouTube videos. */
   songs: Track[];
+  /** By song. */
+  sounds: Record<string, Sound>;
   settings: Settings;
 };
 
@@ -72,6 +77,7 @@ const EMPTY: UserData = {
   playlists: [],
   searches: [],
   songs: [],
+  sounds: {},
   settings: DEFAULTS,
 };
 
@@ -120,9 +126,16 @@ function read(raw: unknown): UserData {
         ...(typeof p.link === "string" && p.link.startsWith("https://open.spotify.com/") ? { link: p.link } : {}),
         ...(Array.isArray(p.wanted) ? { wanted: p.wanted.filter(isWanted) } : {}),
       })),
+    sounds: Object.fromEntries(
+      Object.entries((d.sounds && typeof d.sounds === "object" ? d.sounds : {}) as Record<string, Partial<Sound> | null>).flatMap(([id, s]) =>
+        s && typeof s === "object" ? [[id, { ...s, speed: within(s.speed, 0.5, 2), times: Math.round(within(s.times, 1, 10)) }]] : [],
+      ),
+    ),
     settings: settings as Settings,
   };
 }
+
+const within = (v: unknown, min: number, max: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : 1);
 
 const isWanted = (w: Wanted) => typeof w?.title === "string" && typeof w?.artist === "string";
 
@@ -209,6 +222,13 @@ export const clearSearches = () => commit({ searches: [] });
 
 // ---------- settings ----------
 
+/** Gives a song its own sound; null takes it away. */
+export function setSound(id: string, patch: Partial<Sound> | null) {
+  load();
+  const { [id]: old, ...rest } = data.sounds;
+  commit({ sounds: patch ? { ...rest, [id]: { ...(old ?? { speed: data.settings.speed, times: 1 }), ...patch } } : rest, ...keep([id]) });
+}
+
 export function setSettings(patch: Partial<Settings>) {
   load();
   commit({ settings: { ...data.settings, ...patch } });
@@ -269,7 +289,7 @@ export const backup = () => JSON.stringify({ wubz: 2, ...userStore.get() });
 
 /** Adds a backup to what is here. Throws if the text isn't one. */
 export function restore(text: string) {
-  const raw = JSON.parse(text) as { wubz?: number };
+  const raw = JSON.parse(text) as { wubz?: number; settings?: unknown };
   if (!raw?.wubz) throw new Error("Not a WUBZ backup");
   load();
   const b = read(raw);
@@ -282,7 +302,9 @@ export function restore(text: string) {
     history: [...data.history, ...b.history].sort((x, y) => y.at - x.at).slice(0, 1000),
     playlists: [...data.playlists, ...b.playlists.filter((p) => !ids.has(p.id))],
     songs: [...songs.values()],
-    settings: b.settings,
+    sounds: { ...b.sounds, ...data.sounds },
+    // A backup of the Android app has no website settings.
+    ...(raw.settings ? { settings: b.settings } : {}),
   });
   applyLook();
 }

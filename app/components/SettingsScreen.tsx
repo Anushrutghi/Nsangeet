@@ -1,12 +1,13 @@
 "use client";
 
+import app from "../../public/app.json";
 import { useEffect, useState } from "react";
 import { getEngine, useEngine } from "../lib/engine";
 import { go } from "../lib/nav";
 import { backup, clearHistory, clearSearches, restore, setSettings, type Settings, type UserData } from "../lib/userdata";
 import { Dialog, toast } from "./ui";
 
-function Row({ title, note, children }: { title: string; note?: string; children?: React.ReactNode }) {
+export function Row({ title, note, children }: { title: string; note?: string; children?: React.ReactNode }) {
   return (
     <div className="set-row">
       <div>
@@ -18,7 +19,7 @@ function Row({ title, note, children }: { title: string; note?: string; children
   );
 }
 
-function Switch({ title, note, on, onChange }: { title: string; note?: string; on: boolean; onChange: (on: boolean) => void }) {
+export function Switch({ title, note, on, onChange }: { title: string; note?: string; on: boolean; onChange: (on: boolean) => void }) {
   return (
     <label className="set-row">
       <div>
@@ -30,7 +31,7 @@ function Switch({ title, note, on, onChange }: { title: string; note?: string; o
   );
 }
 
-function Choice<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+export function Choice<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
     <div className="segments" role="group" aria-label={label}>
       {options.map(([id, text]) => (
@@ -72,15 +73,35 @@ export function SleepChoice() {
 }
 
 const SPEEDS: [number, string][] = [
+  [0.5, "0.5×"],
   [0.75, "0.75×"],
   [1, "1×"],
   [1.25, "1.25×"],
   [1.5, "1.5×"],
+  [2, "2×"],
 ];
-export function SpeedChoice({ value }: { value: number }) {
+export function SpeedChoice({ value, onChange = (speed) => setSettings({ speed }) }: { value: number; onChange?: (speed: number) => void }) {
   return (
     <Row title="Speed">
-      <Choice label="Speed" value={value} options={SPEEDS} onChange={(speed) => setSettings({ speed })} />
+      <Choice label="Speed" value={value} options={SPEEDS} onChange={onChange} />
+    </Row>
+  );
+}
+
+export function CrossfadeChoice({ value }: { value: number }) {
+  return (
+    <Row title="Crossfade" note="Blends the end of a song into the next">
+      <Choice
+        label="Crossfade"
+        value={value}
+        options={[
+          [0, "Off"],
+          [4, "4 s"],
+          [8, "8 s"],
+          [12, "12 s"],
+        ]}
+        onChange={(crossfade) => setSettings({ crossfade })}
+      />
     </Row>
   );
 }
@@ -128,7 +149,7 @@ export default function SettingsScreen({ user }: { user: UserData }) {
 
       <section>
         <h2>Android app</h2>
-        <Row title="Get WUBZ for Android" note="Keeps playing with the screen off. Version 0.3.0, 13 MB, for Android 8 or newer. When your phone asks, allow installs from your browser.">
+        <Row title="Get WUBZ for Android" note={`Keeps playing with the screen off. Version ${app.version}, 13 MB, for Android 8 or newer. When your phone asks, allow installs from your browser.`}>
           <a className="pill primary" href="/wubz.apk" download="WUBZ.apk">
             Download
           </a>
@@ -137,19 +158,7 @@ export default function SettingsScreen({ user }: { user: UserData }) {
 
       <section>
         <h2>Playback</h2>
-        <Row title="Crossfade" note="Blends the end of a song into the next">
-          <Choice
-            label="Crossfade"
-            value={s.crossfade}
-            options={[
-              [0, "Off"],
-              [4, "4 s"],
-              [8, "8 s"],
-              [12, "12 s"],
-            ]}
-            onChange={(crossfade) => setSettings({ crossfade })}
-          />
-        </Row>
+        <CrossfadeChoice value={s.crossfade} />
         <Switch title="Autoplay" note="Keeps going with similar songs when a list ends" on={s.autoplay} onChange={(autoplay) => setSettings({ autoplay })} />
         <SpeedChoice value={s.speed} />
         <SleepChoice />
@@ -169,7 +178,7 @@ export default function SettingsScreen({ user }: { user: UserData }) {
             onChange={(e) => setSettings({ volume: +e.target.value / 100 })}
           />
         </Row>
-        <Row title="Equalizer and sound quality" note="Not available on the website. YouTube’s player chooses the quality and doesn’t let other apps change its sound." />
+        <Row title="Equalizer and sound quality" note="In the Android app only. On the website, YouTube’s player chooses the quality and doesn’t let a website change its sound." />
       </section>
 
       <section>

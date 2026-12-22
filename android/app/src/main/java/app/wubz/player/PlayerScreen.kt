@@ -1,19 +1,26 @@
 package app.wubz.player
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,10 +39,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,16 +55,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -69,39 +82,64 @@ import kotlinx.coroutines.withContext
 private enum class Pane { Cover, UpNext, Lyrics, Sound }
 
 @Composable
-fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, onClose: () -> Unit) {
+fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Modifier, onClose: () -> Unit) {
     val song = model.song ?: return
-    val open = LocalSongs.current.open
+    val actions = LocalSongs.current
+    val context = LocalContext.current
     var pane by rememberSaveable { mutableStateOf(Pane.Cover) }
-    Column(
+    var video by rememberSaveable { mutableStateOf(false) }
+    Box(
         // Takes every touch, so nothing behind it is pressed.
-        Modifier.fillMaxSize().background(Wubz.Background).clickable(remember { MutableInteractionSource() }, null) {}.systemBarsPadding(),
+        container.fillMaxSize().background(Wubz.Background).pointerInput(Unit) { detectTapGestures {} },
     ) {
-        Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceBetween) {
+    Ambient(song)
+    // Pull the player down to close it.
+    val far = with(LocalDensity.current) { 110.dp.toPx() }
+    var pull by remember { mutableFloatStateOf(0f) }
+    val pulled by animateFloatAsState(pull, spring(0.85f, 700f), label = "pull")
+    val drag = Modifier.draggable(
+        rememberDraggableState { pull = (pull + it).coerceAtLeast(0f) }, Orientation.Vertical, enabled = pane == Pane.Cover,
+        onDragStopped = { speed -> if (pull > far || speed > 2500) onClose(); pull = 0f },
+    )
+    val motion = model.settings.motion
+    Column(drag.fillMaxSize().offset { IntOffset(0, pulled.roundToInt()) }.systemBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             IconAction(Icons.Down, "Close player", size = 30, onClick = onClose)
-            IconAction(Icons.Heart, if (liked) "Unlike" else "Like", if (liked) Wubz.AccentText else Wubz.Dim.copy(alpha = 0.5f)) { model.store.toggleLike(song) }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp), Alignment.Center) {
-            when (pane) {
-                Pane.Cover -> SwipeCover(model, song, cover)
-                Pane.Sound -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { SoundPanel(model.settings) }
-                Pane.UpNext -> UpNext(model)
-                Pane.Lyrics -> LyricsPane(model, song)
+            Box(Modifier.weight(1f).padding(horizontal = 8.dp), Alignment.Center) {
+                Pill(model.from, icon = Icons.Queue, small = true) { actions.sheet { Switcher(model) } }
             }
+            IconAction(Icons.Video, "Show video", if (video) Wubz.AccentText else Wubz.Dim) { video = !video; pane = Pane.Cover }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (pane == Pane.Cover || pane == Pane.Lyrics) 24.dp else 8.dp), Alignment.Center) {
+            AnimatedContent(
+                pane, Modifier.fillMaxSize(), contentAlignment = Alignment.Center, label = "pane",
+                transitionSpec = {
+                    if (motion) (fadeIn(tween(220, 60)) + scaleIn(tween(280), 0.94f)) togetherWith (fadeOut(tween(140)) + scaleOut(tween(200), 0.94f))
+                    else EnterTransition.None togetherWith ExitTransition.None
+                },
+            ) { shown -> Box(Modifier.fillMaxSize(), Alignment.Center) { when (shown) {
+                Pane.Cover -> if (video) VideoPane(model, song) else SwipeCover(model, song, cover)
+                Pane.Sound -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { SoundPanel(model.settings, model) }
+                Pane.UpNext -> LazyColumn(Modifier.fillMaxSize()) { queue(model) }
+                Pane.Lyrics -> LyricsPane(model, song)
+            } } }
         }
         Column(Modifier.padding(24.dp, 16.dp, 24.dp, 0.dp)) {
-            Text(
-                song.title, color = Wubz.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-            val artist = model.artist(song)
-            OneLine(song.artist, Wubz.Dim, 16, modifier = Modifier.clickable(artist != null) { artist?.let(open) }.padding(vertical = 4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val artist = model.artist(song)
+                Column(Modifier.weight(1f)) {
+                    Text(song.title, color = Wubz.Text, fontSize = 23.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 28.sp)
+                    OneLine(song.artist, Wubz.Dim, 16, modifier = Modifier.clickable(artist != null) { artist?.let { actions.open(Page.Songs(it)) } }.padding(vertical = 4.dp))
+                }
+                IconAction(if (liked) Icons.Heart else Icons.HeartLine, if (liked) "Unlike" else "Like", if (liked) Wubz.AccentText else Wubz.Dim) { model.store.toggleLike(song) }
+            }
             model.problem?.let { Text(it, color = Wubz.Text, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
             SeekBar(model)
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 IconAction(Icons.Shuffle, "Shuffle what’s next", Wubz.Dim, onClick = model::shuffleUpcoming)
                 IconAction(Icons.Previous, "Previous", size = 36, onClick = model::previous)
-                Box(Modifier.size(68.dp).clip(CircleShape).background(Wubz.Highlight).clickable(onClick = model::toggle), Alignment.Center) {
+                val round by animateIntAsState(if (model.playing) 34 else 50, spring(0.6f, 400f), label = "button")
+                Box(Modifier.size(68.dp).clip(RoundedCornerShape(round)).background(Wubz.Highlight).clickable(onClick = model::toggle), Alignment.Center) {
                     PlayPause(model, 36, Wubz.OnAccent)
                 }
                 IconAction(Icons.Next, "Next", size = 36, onClick = model::next)
@@ -112,16 +150,52 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, onClose: () -
                 }
                 IconAction(icon, label, if (model.repeat == Player.REPEAT_MODE_OFF) Wubz.Dim else Wubz.AccentText, onClick = model::cycleRepeat)
             }
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.Center) {
+            // Up next, Lyrics and Sound get this room.
+            if (pane == Pane.Cover) Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.SpaceBetween) {
+                IconAction(Icons.Plus, "Add to playlist", Wubz.Dim) { actions.sheet { AddToPlaylist(model, listOf(song)) } }
+                IconAction(Icons.Radio, "Start song radio", Wubz.Dim, 22) { model.radio(song) }
+                IconAction(Icons.Moon, "Speed and sleep timer", Wubz.Dim, 22) { actions.sheet { SheetTitle("Speed and sleep"); SpeedChoice(model.settings); SleepTimer() } }
+                IconAction(Icons.Share, "Share", Wubz.Dim, 22) { share(context, song.title, "https://youtu.be/${song.videoIds[0]}") }
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.Center) {
                 for ((p, name) in listOf(Pane.UpNext to "Up next", Pane.Lyrics to "Lyrics", Pane.Sound to "Sound")) {
                     Box(
-                        Modifier.height(52.dp).clip(Wubz.Corner).clickable { pane = if (pane == p) Pane.Cover else p }.padding(horizontal = 24.dp),
+                        Modifier.height(52.dp).clip(Wubz.Corner).clickable { pane = if (pane == p) Pane.Cover else p }.padding(horizontal = 18.dp),
                         Alignment.Center,
                     ) {
-                        Text(name, color = if (pane == p) Wubz.Text else Wubz.Dim, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(name, color = if (pane == p) Wubz.Text else Wubz.Dim, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
             }
+        }
+    }
+    }
+}
+
+/** The cover's colors, spread over the screen. A tiny picture drawn large is already a blur. */
+@Composable
+private fun Ambient(song: Song) {
+    val context = LocalContext.current
+    val dots = remember(song.id) { ImageRequest.Builder(context).data(song.cover).size(12).allowHardware(false).build() }
+    AsyncImage(dots, null, Modifier.fillMaxSize().alpha(0.42f), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High)
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Wubz.Background.copy(alpha = 0.35f), 0.6f to Wubz.Background.copy(alpha = 0.55f), 1f to Wubz.Background)))
+}
+
+/** Another playlist without leaving the player. */
+@Composable
+private fun Switcher(model: AppModel) {
+    val saved by model.store.playlists.collectAsStateWithLifecycle()
+    val close = LocalSongs.current.sheet
+    SheetTitle("Switch playlist")
+    for (p in (saved + model.catalog.playlists).filter { it.songs.isNotEmpty() }) {
+        Row(Modifier.fillMaxWidth().padding(20.dp, 7.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Mosaic(p.songs, Modifier.size(46.dp))
+            Column(Modifier.weight(1f)) {
+                OneLine(p.name, weight = FontWeight.Medium)
+                OneLine(songCount(p.songs.size), Wubz.Dim, 13)
+            }
+            Pill("Queue") { model.addAll(p.songs); model.say("${p.name} added to queue"); close(null) }
+            Pill("Play now", selected = true) { model.play(p.songs, p.songs[0], p.name); close(null) }
         }
     }
 }
@@ -166,34 +240,17 @@ private fun SeekBar(model: AppModel) {
     val duration = model.duration().coerceAtLeast(1.0)
     var drag by remember { mutableStateOf<Float?>(null) }
     val shown = drag ?: position.toFloat().coerceIn(0f, duration.toFloat())
-    Slider(
-        shown,
-        onValueChange = { drag = it },
-        onValueChangeFinished = {
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        OneLine(clock(shown.toDouble()), Wubz.Dim, 12)
+        Line(shown, { drag = it }, 0f..duration.toFloat(), "Seek", Modifier.weight(1f)) {
             drag?.let { model.seek(it.toDouble()) }
             drag = null
-        },
-        modifier = Modifier.semantics { contentDescription = "Seek" },
-        valueRange = 0f..duration.toFloat(),
-        colors = SliderDefaults.colors(thumbColor = Wubz.Text, activeTrackColor = Wubz.Highlight, inactiveTrackColor = Wubz.Line),
-    )
-    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.SpaceBetween) {
-        OneLine(clock(shown.toDouble()), Wubz.Dim, 12)
+        }
         OneLine(clock(duration), Wubz.Dim, 12)
     }
 }
 
-private fun clock(seconds: Double) = String.format(Locale.ROOT, "%d:%02d", seconds.toInt() / 60, seconds.toInt() % 60)
-
-@Composable
-private fun UpNext(model: AppModel) {
-    val state = rememberLazyListState(model.index)
-    LazyColumn(Modifier.fillMaxSize(), state) {
-        itemsIndexed(model.queue) { i, s ->
-            SongRow(s, onClick = { model.jumpTo(i) }, playing = i == model.index)
-        }
-    }
-}
+fun clock(seconds: Double) = String.format(Locale.ROOT, "%d:%02d", seconds.toInt() / 60, seconds.toInt() % 60)
 
 private sealed interface Words {
     data object Loading : Words
@@ -247,10 +304,11 @@ private fun TimedLyrics(model: AppModel, song: Song, lyrics: Lyrics, size: Int) 
         }
         LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(top = 24.dp, bottom = maxHeight / 2)) {
             itemsIndexed(lyrics.lines) { i, l ->
+                val ink by animateColorAsState(if (i == active) Wubz.Text else Wubz.Dim.copy(alpha = 0.6f), tween(250), label = "line")
                 Text(
                     l.text,
                     Modifier.fillMaxWidth().clickable { model.seek((l.time + shift).coerceAtLeast(0.0)) }.padding(vertical = 8.dp),
-                    if (i == active) Wubz.Text else Wubz.Dim.copy(alpha = 0.6f),
+                    ink,
                     fontSize = size.sp,
                     fontWeight = FontWeight.Bold,
                     lineHeight = (size * 1.35f).sp,

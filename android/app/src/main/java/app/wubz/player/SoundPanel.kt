@@ -1,0 +1,213 @@
+package app.wubz.player
+
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+private val EQ_PRESETS = listOf(
+    listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f) to "Flat",
+    listOf(5f, 5f, 4f, 2f, 0f, 0f, 2f, 3f, 4f, 4f) to "Rock",
+    listOf(-1f, 0f, 2f, 4f, 4f, 3f, 1f, 0f, -1f, -1f) to "Pop",
+    listOf(-2f, -1f, 0f, 2f, 4f, 4f, 4f, 3f, 1f, 0f) to "Vocal",
+    listOf(6f, 6f, 5f, 3f, 0f, 0f, 1f, 0f, 1f, 2f) to "Hip-hop",
+    listOf(6f, 5f, 3f, 0f, -2f, 1f, 1f, 3f, 5f, 6f) to "Electronic",
+    listOf(3f, 3f, 2f, 1f, 1f, 1f, 2f, 3f, 3f, 2f) to "Acoustic",
+    listOf(9f, 8f, 6f, 3f, 0f, 0f, 0f, 0f, 0f, 0f) to "Deep bass",
+    listOf(0f, 0f, 0f, 0f, 0f, 1f, 2f, 4f, 5f, 6f) to "Bright",
+    listOf(-4f, -3f, -1f, 1f, 3f, 3f, 2f, 0f, -2f, -4f) to "Late night",
+)
+
+/** Everything about the sound. With a [model] it also has the parts about the playing song. */
+@Composable
+fun SoundPanel(settings: Settings, model: AppModel? = null) {
+    val s = settings.sound
+    fun set(change: Sound.() -> Sound) { settings.sound = settings.sound.change() }
+    fun percent(v: Float) = f("%.0f%%", v * 100)
+    if (model?.song != null) Toggle(
+        "Only for this song", settings.onlyThisSong,
+        if (settings.onlyThisSong) "WUBZ remembers this sound for ${model.song!!.title}" else "These changes are for every song",
+    ) { settings.onlyThisSong = it }
+    Choice("Effect", Effect.entries.map { it to it.label }, settings.effect) { it?.let(settings::apply) }
+    Choice("Equalizer", EQ_PRESETS, s.equalizer) { set { copy(equalizer = it) } }
+    EqualizerGraph(settings)
+    Row(Modifier.padding(16.dp, 8.dp), Arrangement.spacedBy(8.dp)) {
+        HoldToCompare(settings)
+        Pill("Reset") { set { Sound(times = times) } }
+    }
+    Amount("Bass", s.bass, 0f..12f, f("+%.0f dB", s.bass)) { v -> set { copy(bass = v.step(1f)) } }
+    Amount("Remove the voice", s.voice, 0f..1f, percent(s.voice)) { v -> set { copy(voice = v.step(0.05f)) } }
+    Amount("Wide", s.wide, 0f..1f, percent(s.wide)) { v -> set { copy(wide = v.step(0.05f)) } }
+    Amount("Reverb", s.reverb, 0f..1f, percent(s.reverb)) { v -> set { copy(reverb = v.step(0.05f)) } }
+    Amount("Around your head", s.spin, 0f..1f, percent(s.spin)) { v -> set { copy(spin = v.step(0.05f)) } }
+    Amount("Speed", s.speed, 0.5f..2f, f("%.2f×", s.speed)) { v -> set { copy(speed = v.step(0.05f)) } }
+    Amount("Pitch", s.pitch, 0.5f..1.5f, f("%.2f×", s.pitch)) { v -> set { copy(pitch = v.step(0.05f)) } }
+    if (model != null) PlayMore(settings, model)
+}
+
+/** Play the song a few times, or one part of it over and over. */
+@Composable
+private fun PlayMore(settings: Settings, model: AppModel) {
+    val party by Extras.party.collectAsStateWithLifecycle()
+    if (party != null) return
+    val played by Extras.played.collectAsStateWithLifecycle()
+    val loop by Extras.loop.collectAsStateWithLifecycle()
+    val times = settings.sound.times
+    Choice("Play this song", listOf(1 to "Once", 2 to "2 times", 3 to "3 times", 5 to "5 times", 10 to "10 times"), times) {
+        settings.sound = settings.sound.copy(times = it)
+    }
+    if (times > 1) Hint("Now playing it for time ${(played + 1).coerceAtMost(times)} of $times.")
+    OneLine("Loop a part", size = 16, modifier = Modifier.padding(16.dp, 8.dp))
+    val l = loop
+    Chips {
+        Pill(if (l == null) "Start here" else "From ${clock(l.start)}", l != null) { Extras.loop.value = Loop(model.position()) }
+        if (l != null) Pill(l.end?.let { "To ${clock(it)}" } ?: "End here", l.end != null) {
+            val at = model.position()
+            if (at >= l.start + 1) Extras.loop.value = l.copy(end = at) else model.say("Let it play a little longer first")
+        }
+        if (l != null) Pill("Stop loop") { Extras.loop.value = null }
+    }
+    Hint(if (l == null) "Tap when the part you like begins, then again when it ends." else if (l.end == null) "Now tap “End here” when the part is over." else "This part plays again and again.")
+}
+
+@Composable
+private fun HoldToCompare(settings: Settings) {
+    val on = settings.original
+    // Never leave the sound off when this goes away while it is held.
+    DisposableEffect(Unit) { onDispose { if (settings.original) settings.hearOriginal(false) } }
+    Box(
+        Modifier.height(38.dp).clip(RoundedCornerShape(50)).background(if (on) Wubz.Highlight else Wubz.Raised)
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    settings.hearOriginal(true)
+                    tryAwaitRelease()
+                    settings.hearOriginal(false)
+                })
+            }.padding(horizontal = 16.dp),
+        Alignment.Center,
+    ) { Text("Hold to hear the original", color = if (on) Wubz.OnAccent else Wubz.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+}
+
+private const val MOST = 12f
+
+/** The equalizer as one line to pull into shape, with the music moving behind it. */
+@Composable
+private fun EqualizerGraph(settings: Settings) {
+    val levels = Extras.levels.collectAsStateWithLifecycle()
+    val eq = settings.sound.equalizer
+    val shown = eq.map { animateFloatAsState(it, spring(0.7f, Spring.StiffnessMedium), label = "band") }
+    val line = Wubz.Highlight
+    val faint = Wubz.Line
+    val knob = if (Wubz.palette.dark) Color.White else Wubz.Highlight
+    Column(Modifier.padding(horizontal = 10.dp)) {
+        Box(Modifier.fillMaxWidth().height(180.dp)) {
+            Canvas(Modifier.fillMaxSize()) {
+                val edge = 12.dp.toPx()
+                val room = size.height - edge * 2
+                fun y(db: Float) = edge + room * (0.5f - db / (MOST * 2))
+                val wide = size.width / levels.value.size
+                levels.value.forEachIndexed { i, v ->
+                    val h = v * room
+                    drawRoundRect(line, Offset(i * wide + 4.dp.toPx(), size.height - edge - h), Size(wide - 8.dp.toPx(), h), CornerRadius(6.dp.toPx()), alpha = 0.12f)
+                }
+                for (db in listOf(-MOST, 0f, MOST)) drawLine(faint, Offset(0f, y(db)), Offset(size.width, y(db)), 1.dp.toPx())
+                val step = size.width / shown.size
+                val dots = shown.mapIndexed { i, v -> Offset(step * (i + 0.5f), y(v.value)) }
+                val curve = Path().apply {
+                    moveTo(0f, dots[0].y)
+                    lineTo(dots[0].x, dots[0].y)
+                    dots.zipWithNext { a, b ->
+                        val half = (a.x + b.x) / 2
+                        cubicTo(half, a.y, half, b.y, b.x, b.y)
+                    }
+                    lineTo(size.width, dots.last().y)
+                }
+                val under = Path().apply {
+                    addPath(curve)
+                    lineTo(size.width, size.height - edge)
+                    lineTo(0f, size.height - edge)
+                    close()
+                }
+                drawPath(under, Brush.verticalGradient(listOf(line.copy(alpha = 0.35f), line.copy(alpha = 0f))))
+                drawPath(curve, line, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
+                for (d in dots) drawCircle(knob, 7.dp.toPx(), d)
+            }
+            Row(Modifier.fillMaxSize()) {
+                Fx.BANDS.forEachIndexed { i, hz ->
+                    fun set(db: Float) {
+                        val now = settings.sound
+                        settings.sound = now.copy(equalizer = now.equalizer.mapIndexed { j, old -> if (j == i) db.coerceIn(-MOST, MOST).step(1f) else old })
+                    }
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .pointerInput(i) {
+                                val edge = 12.dp.toPx()
+                                fun at(y: Float) = set((0.5f - (y - edge) / (size.height - edge * 2)) * MOST * 2)
+                                awaitEachGesture {
+                                    val down = awaitFirstDown()
+                                    down.consume()
+                                    at(down.position.y)
+                                    drag(down.id) { it.consume(); at(it.position.y) }
+                                }
+                            }
+                            .semantics {
+                                contentDescription = if (hz < 1000) "$hz hertz" else "${hz / 1000} kilohertz"
+                                stateDescription = f("%+.0f decibels", eq[i])
+                                progressBarRangeInfo = ProgressBarRangeInfo(eq[i], -MOST..MOST, 23)
+                                setProgress { set(it); true }
+                            },
+                    )
+                }
+            }
+        }
+        Row {
+            Fx.BANDS.forEachIndexed { i, hz ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    OneLine(if (hz < 1000) "$hz" else "${hz / 1000}k", Wubz.Dim, 11)
+                    OneLine(f("%+.0f", eq[i]).let { if (it == "+0" || it == "-0") "0" else it }, if (eq[i] == 0f) Wubz.Dim else Wubz.AccentText, 11)
+                }
+            }
+        }
+    }
+}

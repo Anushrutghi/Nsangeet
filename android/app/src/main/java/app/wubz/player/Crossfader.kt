@@ -24,6 +24,8 @@ class Crossfader(
     /** Quieter for the sleep timer: 0 to 1. */
     private val master: () -> Float,
     private val onBlend: () -> Unit,
+    /** The second player is about to take over this song, so it needs the same sound. */
+    private val onPrepare: () -> Unit = {},
 ) {
     private enum class Step { Idle, Ready, Handover, Blending }
 
@@ -47,7 +49,7 @@ class Crossfader(
             Step.Idle -> prepareIfNear()
             Step.Ready -> {
                 val t = tail
-                if (t == null || main.currentMediaItem != item || main.currentPosition < from - PREPARE_MS) return cancel()
+                if (seconds() <= 0 || t == null || main.currentMediaItem != item || main.currentPosition < from - PREPARE_MS) return cancel()
                 if (main.currentPosition >= from) {
                     if (t.playbackState != Player.STATE_READY) return cancel() // too slow: let the song end on its own
                     t.seekTo(main.currentPosition + 60)
@@ -97,6 +99,7 @@ class Crossfader(
         from = start
         blendMs = (length * 1000).toLong()
         val t = tail ?: newTail().also { tail = it }
+        onPrepare()
         t.playbackParameters = main.playbackParameters
         t.setMediaItem(item!!, start)
         t.playWhenReady = false
