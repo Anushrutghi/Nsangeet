@@ -35,3 +35,5 @@ export const MoreIcon = ({ size = 24 }: P) =>
 export const ChevronDownIcon = ({ size = 28 }: P) => svg(size, "M12 15.4 6 9.4 7.4 8l4.6 4.6L16.6 8 18 9.4z");
 export const BackIcon = ({ size = 24 }: P) => svg(size, "m7.83 13 5.6 5.6L12 20l-8-8 8-8 1.43 1.4-5.6 5.6H20v2z");
 export const PlayNextIcon = ({ size = 20 }: P) => svg(size, "M3 10h11v2H3zm0-4h11v2H3zm0 8h7v2H3zm13-1v8l6-4z");
+export const RemixIcon = ({ size = 24 }: P) => svg(size, "M7 18V6h2v12zm4 4V2h2v20zm-8-8v-4h2v4zm12 4V6h2v12zm4-4v-4h2v4z");
+export const ThemeIcon = ({ size = 24 }: P) => svg(size, "M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20m0-2V4a8 8 0 0 0 0 16");

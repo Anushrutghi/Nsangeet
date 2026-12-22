@@ -1,14 +1,16 @@
 "use client";
 
-import { memo, useDeferredValue, useMemo, useState } from "react";
+import { memo, useContext, useDeferredValue, useMemo, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import {
   CATALOG,
-  LANGS,
+  HITS,
+  NEPAL_HITS,
   PLAYLISTS,
   TRACK_BY_ID,
+  plays,
   primaryArtist,
   thumb,
-  type Lang,
   type Playlist,
   type Track,
 } from "../lib/catalog";
@@ -18,8 +20,10 @@ import {
   PlayIcon,
   SearchNavIcon,
   ShuffleIcon,
+  ThemeIcon,
 } from "./icons";
-import { SectionHead, TrackCard, TrackRow, useActions } from "./ui";
+import { THEMES, setTheme, themeStore } from "../lib/theme";
+import { Art, NowCtx, SectionHead, TrackCard, TrackRow, useActions } from "./ui";
 
 // ---------- helpers ----------
 
@@ -35,20 +39,7 @@ function seeded(list: Track[], seed: number) {
   return out;
 }
 
-function interleave(...lists: Track[][]) {
-  const out: Track[] = [];
-  const n = Math.max(...lists.map((l) => l.length));
-  for (let i = 0; i < n; i++) for (const l of lists) if (l[i]) out.push(l[i]);
-  return out;
-}
-
-const BY_LANG: Record<Lang, Track[]> = {
-  ne: CATALOG.filter((t) => t.lang === "ne"),
-  hi: CATALOG.filter((t) => t.lang === "hi"),
-  en: CATALOG.filter((t) => t.lang === "en"),
-};
-
-export type ArtistInfo = { name: string; tracks: Track[]; lang: Lang };
+export type ArtistInfo = { name: string; tracks: Track[] };
 
 export const ARTISTS: ArtistInfo[] = (() => {
   const map = new Map<string, Track[]>();
@@ -57,7 +48,7 @@ export const ARTISTS: ArtistInfo[] = (() => {
     map.set(a, [...(map.get(a) ?? []), t]);
   }
   return [...map.entries()]
-    .map(([name, tracks]) => ({ name, tracks, lang: tracks[0].lang }))
+    .map(([name, tracks]) => ({ name, tracks }))
     .sort(
       (a, b) =>
         b.tracks.length - a.tracks.length || a.name.localeCompare(b.name),
@@ -217,259 +208,146 @@ export const PlaylistScreen = memo(function PlaylistScreen({
   );
 });
 
-export function LangChips({
-  value,
-  onChange,
-}: {
-  value: Lang | "all";
-  onChange: (l: Lang | "all") => void;
-}) {
+// ---------- Home ----------
+
+const DISCOVER = seeded(CATALOG, 99).slice(0, 24);
+
+/** One place in the all-time chart. */
+function Hit({ track, rank, big = false }: { track: Track; rank: number; big?: boolean }) {
+  const a = useActions();
+  const now = useContext(NowCtx) === track.id;
   return (
-    <div className="chips">
-      {LANGS.map((l) => (
-        <button
-          key={l.id}
-          type="button"
-          className={`chip ${value === l.id ? "on" : ""}`}
-          onClick={() => onChange(l.id)}
-        >
-          {l.id === "all" ? "All" : l.native}
-        </button>
-      ))}
-    </div>
+    <button
+      type="button"
+      className={`${big ? "top-hit" : "hit"} ${now ? "now" : ""}`}
+      onClick={() => a.play(HITS, track, "All-time hits")}
+    >
+      {big && <Art track={track} big />}
+      <b className="rank">{rank}</b>
+      {!big && <Art track={track} />}
+      <span className="hit-text">
+        <span className="row-title">{track.title}</span>
+        <span className="row-sub">{track.artist}</span>
+      </span>
+      <small className="plays">{plays(track)}</small>
+    </button>
   );
 }
 
-// ---------- Home ----------
-
-export const Home = memo(function Home({
-  lang,
-  onLang,
-  recents,
-  likes,
-}: {
-  lang: Lang | "all";
-  onLang: (l: Lang | "all") => void;
-  recents: string[];
-  likes: string[];
-}) {
-  const quick = useMemo(() => {
-    const src =
-      lang === "all"
-        ? interleave(
-            seeded(BY_LANG.ne, 7),
-            seeded(BY_LANG.hi, 11),
-            seeded(BY_LANG.en, 13),
-          )
-        : seeded(BY_LANG[lang], 17);
-    return src.slice(0, 20);
-  }, [lang]);
-
-  const recentTracks = useMemo(
-    () =>
-      recents
-        .map((id) => TRACK_BY_ID.get(id))
-        .filter((t): t is Track => !!t && (lang === "all" || t.lang === lang))
-        .slice(0, 20),
-    [recents, lang],
+function AllTimeHits() {
+  const a = useActions();
+  const [all, setAll] = useState(false);
+  return (
+    <section>
+      <header className="hits-head">
+        <div>
+          <h1>All-time hits</h1>
+          <p>The 100 most played songs on WUBZ, ranked by YouTube views.</p>
+        </div>
+        <div className="play-row">
+          <button type="button" className="pill primary" onClick={() => a.play(HITS, HITS[0], "All-time hits")}>
+            <PlayIcon size={20} /> Play
+          </button>
+          <button
+            type="button"
+            className="pill"
+            onClick={() => {
+              const mix = seeded(HITS, Date.now() % 100000);
+              a.play(mix, mix[0], "All-time hits");
+            }}
+          >
+            <ShuffleIcon size={18} /> Shuffle
+          </button>
+        </div>
+      </header>
+      <div className="top-hits">
+        {HITS.slice(0, 3).map((t, i) => (
+          <Hit key={t.id} track={t} rank={i + 1} big />
+        ))}
+      </div>
+      <div className="hits">
+        {HITS.slice(3, all ? 100 : 15).map((t, i) => (
+          <Hit key={t.id} track={t} rank={i + 4} />
+        ))}
+      </div>
+      <button type="button" className="pill hits-more" aria-expanded={all} onClick={() => setAll(!all)}>
+        {all ? "Show less" : "Show all 100"}
+      </button>
+    </section>
   );
-  const likedTracks = useMemo(
-    () =>
-      likes
-        .map((id) => TRACK_BY_ID.get(id))
-        .filter((t): t is Track => !!t)
-        .slice(0, 20),
-    [likes],
-  );
+}
 
-  const artists = useMemo(
-    () => ARTISTS.filter((a) => lang === "all" || a.lang === lang).slice(0, 18),
-    [lang],
-  );
-
-  // Per-artist mixes for a single language; per-language charts for "All".
-  const rails = useMemo(() => {
-    if (lang === "all")
-      return [
-        {
-          title: "नेपाली Top Hits",
-          tracks: BY_LANG.ne.slice(0, 24),
-        },
-        {
-          title: "Bollywood Hits",
-          tracks: BY_LANG.hi.slice(0, 24),
-        },
-        {
-          title: "Global Hits",
-          tracks: BY_LANG.en.slice(0, 24),
-        },
-        {
-          title: "Fresh finds",
-          tracks: seeded(CATALOG, 99).slice(0, 24),
-        },
-      ];
-    return artists
-      .slice(0, 6)
-      .map((a) => ({ title: a.name, tracks: a.tracks }));
-  }, [lang, artists]);
+export const Home = memo(function Home({ recents, likes }: { recents: string[]; likes: string[] }) {
+  const [q, setQ] = useState("");
+  const dq = useDeferredValue(q.trim());
+  const [themes, setThemes] = useState(false);
+  const tracks = (ids: string[]) =>
+    ids
+      .map((id) => TRACK_BY_ID.get(id))
+      .filter((t): t is Track => !!t)
+      .slice(0, 20);
 
   return (
     <div className="screen home">
-      <LangChips value={lang} onChange={onLang} />
-
-      <div className="lang-swap" key={lang}>
-        {recentTracks.length > 0 && (
-          <Carousel
-            title="Listen again"
-            tracks={recentTracks}
-            from="Listen again"
+      <div className="home-top">
+        <label className="searchbar">
+          <SearchNavIcon />
+          <input
+            id="app-search"
+            type="search"
+            placeholder="Search songs and artists"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            autoComplete="off"
           />
-        )}
-
-        <section className="section">
-          <SectionHead title="Quick picks" />
-          <div className="quick-grid">
-            {quick.map((t) => (
-              <TrackRow key={t.id} track={t} list={quick} from="Quick picks" />
-            ))}
-          </div>
-        </section>
-
-        {lang === "all" && <PlaylistStrip />}
-
-        {rails.slice(0, 2).map((r) => (
-          <Carousel
-            key={r.title}
-            title={r.title}
-            tracks={r.tracks}
-            from={r.title}
-          />
-        ))}
-
-        <ArtistStrip artists={artists} />
-
-        {likedTracks.length > 0 && (
-          <Carousel
-            title="Your likes"
-            tracks={likedTracks}
-            from="Liked songs"
-          />
-        )}
-
-        {rails.slice(2).map((r) => (
-          <Carousel
-            key={r.title}
-            title={r.title}
-            tracks={r.tracks}
-            from={r.title}
-          />
-        ))}
+          {q && (
+            <button type="button" className="icon-btn" aria-label="Clear" onClick={() => setQ("")}>
+              <CloseIcon size={20} />
+            </button>
+          )}
+        </label>
+        <button type="button" className="icon-btn" aria-label="Theme" onClick={() => setThemes(true)}>
+          <ThemeIcon />
+        </button>
       </div>
+      {themes && <ThemeMenu onClose={() => setThemes(false)} />}
+      {dq ? (
+        <Results q={dq} />
+      ) : (
+        <>
+          <AllTimeHits />
+          <Carousel title="Listen again" tracks={tracks(recents)} from="Listen again" />
+          <PlaylistStrip />
+          <Carousel title="Biggest in Nepal" tracks={NEPAL_HITS} from="Biggest in Nepal" />
+          <ArtistStrip artists={ARTISTS.slice(0, 18)} />
+          <Carousel title="Your likes" tracks={tracks(likes)} from="Liked songs" />
+          <Carousel title="Discover" tracks={DISCOVER} from="Discover" />
+        </>
+      )}
     </div>
   );
 });
 
-// ---------- Search ----------
+// ---------- Search (on Home) ----------
 
-export const SearchScreen = memo(function SearchScreen() {
-  const [q, setQ] = useState("");
-  const [lang, setLang] = useState<Lang | "all">("all");
-  const dq = useDeferredValue(q);
+const plain = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+const TEXT = CATALOG.map((t) => [plain(`${t.title} ${t.artist}`), t] as const);
+
+function Results({ q }: { q: string }) {
   const a = useActions();
-
-  const results = useMemo(() => {
-    const s = dq.trim().toLowerCase();
-    if (!s) return [];
-    return CATALOG.filter(
-      (t) =>
-        (lang === "all" || t.lang === lang) &&
-        (t.title.toLowerCase().includes(s) ||
-          t.artist.toLowerCase().includes(s)),
-    );
-  }, [dq, lang]);
-
-  const artistHits = useMemo(() => {
-    const s = dq.trim().toLowerCase();
-    if (!s) return [];
-    return ARTISTS.filter((ar) => ar.name.toLowerCase().includes(s)).slice(
-      0,
-      8,
-    );
-  }, [dq]);
-
+  const words = plain(q).split(/\s+/).filter(Boolean);
+  const results = TEXT.filter(([text]) => words.every((w) => text.includes(w))).map(([, t]) => t);
+  const artists = ARTISTS.filter((ar) => words.every((w) => plain(ar.name).includes(w))).slice(0, 8);
   return (
-    <div className="screen search">
-      <label className="searchbar">
-        <SearchNavIcon />
-        <input
-          id="app-search"
-          type="search"
-          placeholder="Songs, artists…"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          autoComplete="off"
-        />
-        {q && (
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Clear"
-            onClick={() => setQ("")}
-          >
-            <CloseIcon size={20} />
-          </button>
-        )}
-      </label>
-      <LangChips value={lang} onChange={setLang} />
-
-      {!dq.trim() && (
-        <section className="section">
-          <SectionHead title="Browse" />
-          <div className="browse-grid">
-            {(
-              [
-                ["नेपाली", "ne"],
-                ["हिन्दी", "hi"],
-                ["English", "en"],
-              ] as const
-            ).map(([label, l]) => (
-              <button
-                key={l}
-                type="button"
-                className="browse-tile"
-                onClick={() => {
-                  const list = BY_LANG[l];
-                  a.play(list, list[0], `${label} hits`);
-                }}
-              >
-                <b>{label}</b>
-                <small>{BY_LANG[l].length} songs · Play all</small>
-              </button>
-            ))}
-            <button
-              type="button"
-              className="browse-tile"
-              onClick={() => {
-                const mix = seeded(CATALOG, Date.now() % 100000);
-                a.play(mix, mix[0], "Shuffle all");
-              }}
-            >
-              <b>Shuffle all</b>
-              <small>{CATALOG.length} songs</small>
-            </button>
-          </div>
-        </section>
-      )}
-
-      {artistHits.length > 0 && (
+    <>
+      {artists.length > 0 && (
         <div className="chips artist-chips">
-          {artistHits.map((ar) => (
-            <button
-              key={ar.name}
-              type="button"
-              className="chip artist-chip"
-              onClick={() => a.openArtist(ar.name)}
-            >
+          {artists.map((ar) => (
+            <button key={ar.name} type="button" className="chip artist-chip" onClick={() => a.openArtist(ar.name)}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={thumb(ar.tracks[0])} alt="" />
               {ar.name}
@@ -477,25 +355,33 @@ export const SearchScreen = memo(function SearchScreen() {
           ))}
         </div>
       )}
-
-      {dq.trim() && (
-        <div className="list">
-          {results.length === 0 && (
-            <div className="empty">No results for “{dq}”</div>
-          )}
-          {results.map((t) => (
-            <TrackRow
-              key={t.id}
-              track={t}
-              list={results}
-              from={`Search “${dq}”`}
-            />
-          ))}
-        </div>
-      )}
-    </div>
+      <div className="list">
+        {results.length === 0 && <div className="empty">No results for “{q}”</div>}
+        {results.map((t) => (
+          <TrackRow key={t.id} track={t} list={results} from={`Search “${q}”`} />
+        ))}
+      </div>
+    </>
   );
-});
+}
+
+function ThemeMenu({ onClose }: { onClose: () => void }) {
+  const theme = useSyncExternalStore(themeStore.subscribe, themeStore.get, themeStore.server);
+  return createPortal(
+    <>
+      <div className="menu-scrim" onClick={onClose} />
+      <div className="menu glass" role="menu" aria-label="Theme">
+        <h2>Theme</h2>
+        {THEMES.map((t) => (
+          <button key={t.id} type="button" role="menuitemradio" aria-checked={theme === t.id} onClick={() => setTheme(t.id)}>
+            <i className={`swatch ${t.id}`} /> {t.label}
+          </button>
+        ))}
+      </div>
+    </>,
+    document.querySelector(".shell")!,
+  );
+}
 
 // ---------- Library ----------
 
@@ -674,8 +560,7 @@ export const ArtistScreen = memo(function ArtistScreen({
         <div className="artist-hero-text">
           <h1>{artist.name}</h1>
           <span>
-            {artist.tracks.length} songs ·{" "}
-            {LANGS.find((l) => l.id === artist.lang)?.native}
+            {artist.tracks.length} songs
           </span>
         </div>
       </div>

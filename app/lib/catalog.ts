@@ -2,7 +2,7 @@ import raw from "../data/catalog.json";
 import rawPlaylists from "../data/playlists.json";
 import rawRemixes from "../data/remixes.json";
 
-export type Lang = "ne" | "hi" | "en";
+export type Lang = "ne" | "hi" | "en" | "es" | "ko" | "ta";
 
 export type Track = {
   id: string;
@@ -20,14 +20,16 @@ export type Track = {
   sync?: "exact" | "approx" | "plain" | "none";
   /** Timing was confirmed against the captions of this exact video. */
   checked?: boolean;
+  /** Views of its most played official video, December 2026. */
+  views?: number;
   /** A remix upload rather than an original. */
   remix?: boolean;
 };
 
 export const CATALOG: Track[] = raw as Track[];
 
-/** Remix uploads, kept so ones already liked or played still show in the Library. */
-const REMIXES: Track[] = (rawRemixes as Track[]).map((t) => ({ ...t, remix: true }));
+/** DJ remix uploads, shown on the Remix page. */
+export const REMIXES: Track[] = (rawRemixes as Track[]).map((t) => ({ ...t, remix: true }));
 
 export const TRACK_BY_ID = new Map([...CATALOG, ...REMIXES].map((t) => [t.id, t]));
 
@@ -44,12 +46,18 @@ export const PLAYLISTS: Playlist[] = (rawPlaylists as { id: string; name: string
   })
 );
 
-export const LANGS: { id: Lang | "all"; label: string; native: string }[] = [
-  { id: "all", label: "All", native: "सबै" },
-  { id: "ne", label: "Nepali", native: "नेपाली" },
-  { id: "hi", label: "Hindi", native: "हिन्दी" },
-  { id: "en", label: "English", native: "English" },
-];
+/** The most played songs of all time, by YouTube views. */
+export const HITS: Track[] = [...CATALOG].sort((a, b) => (b.views ?? 0) - (a.views ?? 0)).slice(0, 100);
+export const NEPAL_HITS: Track[] = CATALOG.filter((t) => t.lang === "ne")
+  .sort((a, b) => (b.views ?? 0) - (a.views ?? 0))
+  .slice(0, 30);
+
+/** 6400000000 → "6.4B plays" */
+export function plays(t: Track) {
+  const v = t.views ?? 0;
+  const [n, unit] = v >= 1e9 ? [v / 1e9, "B"] : v >= 1e6 ? [v / 1e6, "M"] : [v / 1e3, "K"];
+  return `${n.toFixed(n < 10 && unit !== "K" ? 1 : 0)}${unit} plays`;
+}
 
 /** Main credited artist: "Sushant KC ft. Jhuma Limbu" → "Sushant KC". */
 export function primaryArtist(artist: string) {

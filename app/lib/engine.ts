@@ -3,7 +3,9 @@ import { useSyncExternalStore } from "react";
 // plus queue and resume. Lives outside React so playback logic never depends
 // on render timing; components subscribe via useSyncExternalStore.
 
-import { CATALOG, TRACK_BY_ID, type Lang, type Track } from "./catalog";
+import { CATALOG, HITS, TRACK_BY_ID, type Track } from "./catalog";
+import { remixSegment } from "./lyrics";
+import { fx, unlockAudio } from "./sfx";
 import { YT_STATE, loadYouTubeApi, type YTPlayer } from "./youtube";
 
 export type Side = 0 | 1;
@@ -30,6 +32,21 @@ export type EngineState = {
   queue: Track[];
   needsGesture: boolean; // autoplay blocked — waiting for a tap
   repeat: "off" | "one";
+  remix: RemixState;
+};
+
+export type RemixState = {
+  on: boolean;
+  /** Seconds of each song to play, starting at its chorus. */
+  segLen: number;
+  /** A riser and a boom on every drop. */
+  fx: boolean;
+  /** Per deck: video time where its remix segment ends. */
+  ends: [number | null, number | null];
+  /** Bumps on every drop, for visuals. */
+  flash: number;
+  count: number;
+  source: string;
 };
 
 const emptyDeck = (): DeckState => ({
@@ -43,6 +60,9 @@ const emptyDeck = (): DeckState => ({
 });
 
 const SAVE_KEY = "nsangeet-dj-v2";
+/** Auto Remix: seconds the next song plays, fading in, before its hook. */
+const DROP_LEAD = 2.2;
+
 type Saved = {
   a?: { id: string; t: number };
   b?: { id: string; t: number };
@@ -50,7 +70,6 @@ type Saved = {
   xf?: number;
   shuffle?: boolean;
   queue?: string[];
-  lang?: Lang | "all";
   savedAt?: number;
 };
 
@@ -67,6 +86,7 @@ export class DJEngine {
     queue: [],
     needsGesture: false,
     repeat: "off",
+    remix: { on: false, segLen: 45, fx: true, ends: [null, null], flash: 0, count: 0, source: "" },
   };
   private listeners = new Set<() => void>();
   private players: (YTPlayer | null)[] = [null, null];
@@ -85,7 +105,6 @@ export class DJEngine {
   private started = false;
   private created = [false, false];
   private pending: ({ track: Track; play: boolean; at: number } | null)[] = [null, null];
-  savedLang: Lang | "all" = "all";
 
   // ---------- store plumbing ----------
   subscribe = (fn: () => void) => {
@@ -293,11 +312,25 @@ export class DJEngine {
   }
 
   // ---------- deck operations ----------
+  /** Where each deck's song was asked to start, until it has. */
+  private startAt = [0, 0];
+
+  /** A slow start can lose the start position: put it back. */
+  private holdStart(d: Side) {
+    const at = this.startAt[d];
+    this.startAt[d] = 0;
+    try {
+      const p = this.players[d];
+      if (p && at > 0 && p.getCurrentTime() < at - 3) p.seekTo(at, true);
+    } catch {}
+  }
+
   private startVideo(d: Side, videoId: string, play: boolean, at = 0) {
     const p = this.players[d];
     this.intent[d] = play;
     if (!p) return;
     this.preload[d] = !play;
+    this.startAt[d] = at;
     try {
       if (!play) p.mute();
       else p.unMute();
@@ -393,9 +426,6 @@ export class DJEngine {
   setShuffle(on: boolean) {
     this.set({ shuffle: on });
   }
-  setSavedLang(l: Lang | "all") {
-    this.savedLang = l;
-  }
   setContext(list: Track[]) {
     this.context = list.length ? list : CATALOG;
   }
@@ -410,9 +440,161 @@ export class DJEngine {
     this.playNow(t);
   }
 
+  // ---------- Auto Remix ----------
+  // Plays the hook of every song back to back: each track starts at its
+  // chorus (found from the synced lyrics) and plays about segLen seconds. The
+  // next one fades in under it and lands on the first word of its own hook.
+  private remixList: Track[] = [];
+  private remixIdx = 0;
+  private remixPreparing = false;
+  /** Per deck: video time where its hook is sung. */
+  private hooks = [0, 0];
+  private dropTimer = 0;
+  private dropPending = false;
+
+  private patchRemix(p: Partial<RemixState>) {
+    this.set({ remix: { ...this.state.remix, ...p } });
+  }
+
+  setRemixOptions(p: Partial<Pick<RemixState, "segLen" | "fx">>) {
+    this.patchRemix(p);
+  }
+
+  async startRemix(list: Track[], source: string) {
+    if (!list.length) return;
+    unlockAudio(); // called from the button tap
+    const shuffled = [...list];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    this.remixList = shuffled;
+    this.remixIdx = 0;
+    this.cancelDrop();
+    if (this.mix) this.finishMix(true);
+    this.patchRemix({ on: true, count: 1, source, ends: [null, null], flash: Date.now() });
+    const live = this.live();
+    const other: Side = live === 0 ? 1 : 0;
+    const t = shuffled[0];
+    const { hook, end } = await remixSegment(t, this.state.remix.segLen);
+    if (!this.state.remix.on || this.remixList !== shuffled) return;
+    if (this.state.decks[other].playing) this.pause(other);
+    this.load(live, t, { play: true, at: Math.max(0, hook - 1) });
+    this.setXf(live === 0 ? 0 : 1);
+    this.setRemixEnd(live, end);
+    if (this.state.remix.fx) fx("boom");
+    void this.prepareRemix();
+  }
+
+  stopRemix() {
+    if (!this.state.remix.on) return;
+    this.cancelDrop();
+    this.patchRemix({ on: false, ends: [null, null] });
+  }
+
+  private cancelDrop() {
+    window.clearTimeout(this.dropTimer);
+    this.dropPending = false;
+  }
+
+  private setRemixEnd(d: Side, v: number | null) {
+    const ends = [...this.state.remix.ends] as [number | null, number | null];
+    ends[d] = v;
+    this.patchRemix({ ends });
+  }
+
+  /** Cue the next song's chorus on the idle deck, silently. */
+  private async prepareRemix(deck?: Side, play = false) {
+    if (this.remixPreparing || !this.remixList.length) return;
+    this.remixPreparing = true;
+    try {
+      const other: Side = deck ?? (this.live() === 0 ? 1 : 0);
+      this.remixIdx = (this.remixIdx + 1) % this.remixList.length;
+      const t = this.remixList[this.remixIdx];
+      const { hook, end } = await remixSegment(t, this.state.remix.segLen);
+      if (!this.state.remix.on) return;
+      this.hooks[other] = hook;
+      this.load(other, t, { play, at: Math.max(0, hook - DROP_LEAD) });
+      this.setRemixEnd(other, end);
+    } finally {
+      this.remixPreparing = false;
+    }
+  }
+
+  /**
+   * Bring `to` in so its hook lands on the drop. It starts a moment before the
+   * hook; from then on everything (fade, riser, boom, visuals) is timed from
+   * that video's own clock, so a slow start can't push the drop off.
+   */
+  private remixDrop(to: Side) {
+    if (this.dropPending) return;
+    this.dropPending = true;
+    const asked = performance.now();
+    const withFx = this.state.remix.fx;
+    let rising = false;
+    this.mixTo(to, DROP_LEAD);
+    const land = () => {
+      this.dropPending = false;
+      if (this.state.remix.on) this.patchRemix({ count: this.state.remix.count + 1, flash: Date.now() });
+    };
+    const watch = () => {
+      if (!this.state.remix.on) return;
+      const left = this.untilHook(to);
+      if (!this.state.decks[to].playing || left == null) {
+        if (performance.now() - asked > 8000) land();
+        else this.dropTimer = window.setTimeout(watch, 40);
+        return;
+      }
+      if (!rising) {
+        rising = true;
+        if (withFx && left > 0.8) fx("riser", { duration: left - 0.05 });
+      }
+      if (left > 0.3) {
+        this.dropTimer = window.setTimeout(watch, 40);
+        return;
+      }
+      if (withFx) fx("boom", { delay: Math.max(0, left) });
+      this.dropTimer = window.setTimeout(land, Math.max(0, left * 1000));
+    };
+    watch();
+  }
+
+  /** Seconds until the hook of the song on deck `d` is sung. */
+  private untilHook(d: Side): number | null {
+    try {
+      const t = this.players[d]?.getCurrentTime();
+      return t == null ? null : (this.hooks[d] - t) / (this.state.decks[d].rate || 1);
+    } catch {
+      return null;
+    }
+  }
+
+  private remixTick(live: Side, L: DeckState) {
+    const end = this.state.remix.ends[live];
+    if (end == null) return;
+    const other: Side = live === 0 ? 1 : 0;
+    const O = this.state.decks[other];
+    const ready = !!O.track && !this.spent[other];
+    const left = (end - L.time) / (L.rate || 1);
+    if (!ready) {
+      if (left < 20) void this.prepareRemix();
+      return;
+    }
+    // Start early enough for the new hook to land as this line ends.
+    if (left <= DROP_LEAD + 0.3) this.remixDrop(other);
+  }
+
   /** Player "next": a quick blend into the next track. */
   next() {
     this.lastDir = 1;
+    if (this.state.remix.on) {
+      const other: Side = this.live() === 0 ? 1 : 0;
+      if (this.state.decks[other].track && !this.spent[other]) {
+        this.remixDrop(other);
+        return;
+      }
+      return; // next remix song still cueing — it drops in a moment
+    }
     // Like tapping a song: switch instantly on the playing deck (a blend to
     // the idle deck lagged, and on phones could fail to start at all).
     const live = this.live();
@@ -511,6 +693,7 @@ export class DJEngine {
   /** Library "play": mix the track in on the idle deck (or start it). */
   playNow(t: Track) {
     this.lastDir = 1;
+    this.stopRemix();
     // A tapped song switches *instantly* on the deck that is already
     // playing. Crossfading to the idle deck made the old song keep showing
     // (and playing) for several seconds while the other player buffered —
@@ -567,6 +750,9 @@ export class DJEngine {
       // Wait for the incoming deck to actually make sound (max 6s).
       if (this.state.decks[m.to].playing || now - m.asked > 6000) m.start = now;
       else return;
+      // Remix: be fully in exactly when the hook is sung.
+      const left = this.dropPending ? this.untilHook(m.to) : null;
+      if (left != null) m.dur = Math.max(250, Math.min(4000, left * 1000));
     }
     const k = Math.min(1, (now - m.start) / m.dur);
     const ease = k * k * (3 - 2 * k);
@@ -589,12 +775,17 @@ export class DJEngine {
     const from: Side = to === 0 ? 1 : 0;
     if (this.state.decks[from].playing || this.intent[from]) this.pause(from);
     this.spent[from] = true;
+    if (this.state.remix.on) {
+      this.setRemixEnd(from, null);
+      window.setTimeout(() => void this.prepareRemix(), 400);
+    }
   }
 
   // ---------- events ----------
   private onState(d: Side, s: number) {
     const p = this.players[d];
     if (s === YT_STATE.PLAYING) {
+      this.holdStart(d);
       if (this.preload[d]) {
         // Preload finished buffering — hold it, silent and ready.
         this.preload[d] = false;
@@ -657,7 +848,7 @@ export class DJEngine {
     console.debug(`[wubz] deck ${d} video ${deck.track.videoIds[this.videoIdx[d]]} error ${code} (${deck.track.title})`);
     this.videoIdx[d] += 1;
     if (this.videoIdx[d] < deck.track.videoIds.length) {
-      this.startVideo(d, deck.track.videoIds[this.videoIdx[d]], this.intent[d]);
+      this.startVideo(d, deck.track.videoIds[this.videoIdx[d]], this.intent[d], this.startAt[d]);
       return;
     }
     // Every upload for this song refused to play here — skip it.
@@ -667,6 +858,11 @@ export class DJEngine {
       return;
     }
     const wanted = this.intent[d];
+    if (this.state.remix.on) {
+      this.remixPreparing = false;
+      void this.prepareRemix(d, wanted);
+      return;
+    }
     this.load(d, this.pickNext(deck.track), { play: wanted });
   }
 
@@ -702,7 +898,8 @@ export class DJEngine {
     let changed = false;
     for (const d of [0, 1] as Side[]) {
       const p = this.players[d];
-      if (!p || this.preload[d]) continue;
+      // Until a song really starts, its clock reads 0 and not where it will start.
+      if (!p || this.preload[d] || this.startAt[d] > 0) continue;
       const deck = decks[d];
       if (!deck.playing && !deck.buffering) continue;
       try {
@@ -721,6 +918,10 @@ export class DJEngine {
     const L = this.state.decks[live];
 
     if (this.mix || !L.playing || L.duration <= 0) return;
+    if (this.state.remix.on) {
+      this.remixTick(live, L);
+      return;
+    }
     const remaining = (L.duration - L.time) / (L.rate || 1);
     if (this.state.repeat === "one") {
       if (remaining < 0.8) this.seek(live, 0);
@@ -750,7 +951,6 @@ export class DJEngine {
         xf,
         shuffle,
         queue: queue.map((q) => q.id),
-        lang: this.savedLang,
         savedAt: Date.now(),
       };
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -769,7 +969,6 @@ export class DJEngine {
         shuffle: !!s.shuffle,
         queue: (s.queue ?? []).map((id) => TRACK_BY_ID.get(id)).filter((t): t is Track => !!t),
       });
-      if (s.lang) this.savedLang = s.lang;
     }
     const a = fresh && s.a ? TRACK_BY_ID.get(s.a.id) : undefined;
     const b = fresh && s.b ? TRACK_BY_ID.get(s.b.id) : undefined;
@@ -780,10 +979,8 @@ export class DJEngine {
       if (b) this.load(1, b, { at: s.b!.t });
       if (live === 1 && !a) this.setXf(1);
     } else {
-      // First visit: open with a Nepali hit, like the original radio.
-      const nepali = CATALOG.filter((t) => t.lang === "ne");
-      const first = nepali[Math.floor(Math.random() * Math.min(45, nepali.length))] ?? CATALOG[0];
-      this.load(0, first);
+      // First visit: open with one of the biggest hits.
+      this.load(0, HITS[Math.floor(Math.random() * 20)]);
       this.setXf(0);
     }
     // Nothing autoplays: show the "tap to play" card until the user starts a song.
