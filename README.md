@@ -57,4 +57,3 @@ This project does not claim ownership of the original music or lyrics.
 
 **Anushrut Ghimire**
 
-Built with ❤️ for Nepali music.
