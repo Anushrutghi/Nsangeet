@@ -2,26 +2,32 @@
 
 # WUBZ
 
-### नेपाली · हिन्दी · English — a simple music player
+**Music. Unlimited.** An open music player for the web, with an Android app in the making.
 
-**WUBZ** (formerly Nsangeet) is a simple web music player with 900+ songs, led by the all-time most played hits, with lyrics for most of them.
+🎧 **Live:** https://wubz.anushrut.com.np/
 
-🎧 **Live:** https://nsangeet.vercel.app/
+## Features
 
----
+* **Home and Discover.** The 100 most played songs, Nepali, Hindi and global hits, hidden gems, artist and song radio, and picks based on what you play.
+* **Search.** Songs, artists and playlists on WUBZ, plus YouTube when a key is set. Paste any YouTube link to play it.
+* **Playlists.** Create, reorder, sort, share and duplicate. Import your own from Spotify, or from a pasted list or CSV file.
+* **Player.** Queue, shuffle, repeat, crossfade, speed, sleep timer, video, lyrics, and playlist switching without leaving the player.
+* **Remix.** Only the best part of each song, mixed non-stop.
+* **Settings.** Themes and accent colors, playback, privacy, backup and restore, keyboard shortcuts.
 
-## ✨ Features
+Likes, playlists and history stay on your device. There are no accounts.
 
-* **Home, Search and Library.** Filter by language, browse artists and playlists. Likes and recently played are saved on your device.
-* **Player.** Queue, shuffle, repeat one, and a short fade into the next song.
-* **Lyrics.** Synced where available. Nepali and Hindi lyrics are shown in Roman letters, with a ± control to fix the timing.
-* **Backup videos.** If a song's video won't play, the next upload is tried.
-* **Resume.** The song, position and queue are kept for next time.
-* **Shortcuts.** `Space` play/pause · `←/→` seek 10 s · `N` next · `P` previous · `/` search
+WUBZ holds song names and YouTube video IDs, never audio. On the website, songs play in YouTube's own player, so phones pause them when the browser is in the background, and an equalizer isn't possible there.
 
-YouTube songs can't reliably play in the background from a website. The Android app in `android/` is being built for that.
+## Run it
 
----
+```bash
+npm install
+npm run dev     # http://localhost:3000
+npm test
+```
+
+[Deploying and keys](docs/DEPLOY.md) · [Architecture](docs/ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## 🎨 Brand
 
@@ -38,79 +44,6 @@ node scripts/build-catalog.mjs --fresh  # re-resolve everything
 
 For each song, the script finds up to 3 embeddable YouTube uploads (checked with oEmbed) and the best-matching LRCLIB lyrics record. To add songs, append `[title, artist]` to the right language list and run the script again.
 
----
-
-## 🛠️ Tech Stack
-
-* **Next.js**
-* **TypeScript**
-* **React**
-* **YouTube IFrame API** (playback)
-* **LRCLIB** (synced lyrics)
-* **CSS**
-* **Progressive Web App (PWA)**
-* **Vercel**
-
----
-
-## 📂 Project Structure
-
-```text
-Nsangeet/
-├── app/
-├── public/
-├── .github/
-├── package.json
-├── next.config.ts
-├── tsconfig.json
-└── README.md
-```
-
----
-
-## 🚀 Getting Started
-
-Clone the repository:
-
-```bash
-git clone https://github.com/Anushrutghi/Nsangeet.git
-cd Nsangeet
-```
-
-Install dependencies:
-
-```bash
-npm install
-```
-
-Run the development server:
-
-```bash
-npm run dev
-```
-
-Open:
-
-```text
-http://localhost:3000
-```
-
----
-
-## 🎨 The Idea
-
-Pick a song and it keeps going. No clutter.
-
----
-
-## 📱 PWA
-
-WUBZ can be installed as an application on supported devices.
-
-This allows the experience to feel more like a native music app while still being delivered through the web.
-
----
-
 ## ⚠️ Copyright & Music
 
 WUBZ is a personal/experimental project created for educational and entertainment purposes.
@@ -119,25 +52,8 @@ Music, lyrics, artwork, and other copyrighted materials belong to their respecti
 
 This project does not claim ownership of the original music or lyrics.
 
----
-
-## 🌐 Live Demo
-
-🎧 **Listen to WUBZ:**
-https://nsangeet.vercel.app/
-
----
-
 ## 👨‍💻 Author
 
 **Anushrut Ghimire**
 
 Built with ❤️ for Nepali music.
-
----
-
-## ⭐ Support
-
-If you like the project, consider giving the repository a ⭐ on GitHub.
-
-**Let the music play. 🇳🇵🇮🇳🌍🎵**
