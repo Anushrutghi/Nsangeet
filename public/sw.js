@@ -1,5 +1,5 @@
 /* WUBZ service worker — network-first with app-shell cache fallback. */
-const CACHE = "wubz-v2";
+const CACHE = "wubz-v3";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -28,6 +28,8 @@ self.addEventListener("fetch", (event) => {
 
   // Never cache cross-origin (YouTube iframe, LRCLIB via our API, etc.)
   if (url.origin !== self.location.origin) return;
+  // Search results and playlists must be fresh.
+  if (url.pathname.startsWith("/api/")) return;
 
   // Navigation: network first, fall back to cached shell for offline start.
   if (request.mode === "navigate") {

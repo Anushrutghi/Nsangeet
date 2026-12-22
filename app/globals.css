@@ -1076,8 +1076,47 @@ select.chip {
   cursor: grab;
   touch-action: none;
 }
-.import-sum {
-  margin: 10px 0 14px;
+.field-note {
+  margin: 8px 0 0;
+}
+.importing {
+  margin: 14px 0;
+}
+.chips + .dim {
+  margin-top: 12px;
+}
+.importing p {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: var(--dim);
+}
+.importing progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.importing progress::-webkit-progress-bar {
+  background: var(--surface-2);
+}
+.importing progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.importing progress::-moz-progress-bar {
+  background: var(--accent);
+}
+.pick .art {
+  flex: none;
+  width: 44px;
+}
+.pick .row-text {
+  flex: 1;
 }
 .import-rows li {
   display: flex;
@@ -1085,15 +1124,8 @@ select.chip {
   gap: 12px;
   padding: 6px 0;
 }
-.import-rows .art {
-  flex: none;
-  width: 44px;
-}
 .import-rows .row-text {
   flex: 1;
-}
-.missing .row-title {
-  color: var(--dim);
 }
 .settings {
   max-width: 760px;

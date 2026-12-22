@@ -2,11 +2,11 @@
 
 import { memo, useDeferredValue, useEffect, useState } from "react";
 import { ARTISTS, CATALOG, HITS, thumb, type Track } from "../lib/catalog";
-import { spotifyPlaylistId, youtubeId } from "../lib/match";
-import { lookUpVideo, searchYouTube, youTubeReady, type Found } from "../lib/outside";
-import { go } from "../lib/nav";
+import { spotifyLink, youtubeId } from "../lib/match";
+import { lookUpVideo, searchYouTube, type Found, type Problem } from "../lib/outside";
 import { addSearch, clearSearches, type Playlist } from "../lib/userdata";
 import { CloseIcon, ClockIcon, SearchNavIcon } from "./icons";
+import { SpotifyPaste } from "./ImportScreen";
 import { ListCard, allLists } from "./screens";
 import { SectionHead, TrackRow, useActions } from "./ui";
 
@@ -25,28 +25,23 @@ function findSongs(q: string): Track[] {
     .map(([, , t]) => t);
 }
 
-const PROBLEM: Record<NonNullable<Found["error"]>, string> = {
-  "not-configured": "YouTube search isn’t set up on this copy of WUBZ yet. You can still paste a YouTube link above.",
-  quota: "YouTube search has used up today’s limit. Paste a YouTube link instead, or try again tomorrow.",
+const PROBLEM: Record<Problem, string> = {
   "slow-down": "That was a lot of searches. Try again in a minute.",
-  unreachable: "Can’t reach YouTube right now. Check your connection.",
+  busy: "YouTube is limiting searches from here for now. Try again in a few minutes. Links and WUBZ songs still work.",
+  unreachable: "Can’t reach YouTube right now.",
 };
 
 /** YouTube's answer for these words or this link, asked for once typing stops. */
-function useYouTube(q: string, link: string | null) {
-  const [got, setGot] = useState<{ q: string } & Found>({ q: "", tracks: [] });
+function useYouTube(q: string, link: string | null, off: boolean, attempt: number) {
+  const [got, setGot] = useState<{ q: string; attempt: number } & Found>({ q: "", attempt: 0, tracks: [] });
   useEffect(() => {
-    if (!link && q.length < 3) return;
+    if (off || (!link && q.length < 3)) return;
     const stop = new AbortController();
     const timer = window.setTimeout(
       async () => {
         try {
-          const found: Found = link
-            ? await lookUpVideo(link, stop.signal)
-            : (await youTubeReady())
-              ? await searchYouTube(q, stop.signal)
-              : { tracks: [], error: "not-configured" };
-          if (!stop.signal.aborted) setGot({ q, ...found });
+          const found = await (link ? lookUpVideo(link, stop.signal) : searchYouTube(q, stop.signal));
+          if (!stop.signal.aborted) setGot({ q, attempt, ...found });
         } catch {}
       },
       link ? 0 : 600,
@@ -55,8 +50,8 @@ function useYouTube(q: string, link: string | null) {
       stop.abort();
       window.clearTimeout(timer);
     };
-  }, [q, link]);
-  return got.q === q ? got : null;
+  }, [q, link, off, attempt]);
+  return got.q === q && got.attempt === attempt ? got : null;
 }
 
 type Show = "all" | "songs" | "artists" | "playlists" | "youtube";
@@ -71,17 +66,10 @@ const SHOW: [Show, string][] = [
 function Results({ q, show, playlists }: { q: string; show: Show; playlists: Playlist[] }) {
   const a = useActions();
   const link = youtubeId(q);
-  const spotify = spotifyPlaylistId(q);
-  const yt = useYouTube(q, link);
-  if (spotify)
-    return (
-      <div className="empty">
-        <p>That’s a Spotify playlist.</p>
-        <button type="button" className="pill primary" onClick={() => go(`/import/spotify?url=${encodeURIComponent(q)}`)}>
-          Import it
-        </button>
-      </div>
-    );
+  const spotify = spotifyLink(q);
+  const [attempt, setAttempt] = useState(0);
+  const yt = useYouTube(q, link, !!spotify, attempt);
+  if (spotify) return <SpotifyPaste url={spotify.url} />;
   const want = (s: Show) => show === "all" || show === s;
   const words = plain(q).split(/\s+/).filter(Boolean);
   const all = (text: string) => words.every((w) => plain(text).includes(w));
@@ -145,10 +133,10 @@ function Results({ q, show, playlists }: { q: string; show: Show; playlists: Pla
               <TrackRow key={t.id} track={t} list={yt.tracks} from="YouTube" />
             ))}
           </div>
-          {yt?.error && !link && (
-            <a className="pill" target="_blank" rel="noreferrer" href={`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`}>
-              Search on YouTube
-            </a>
+          {yt?.error && (
+            <button type="button" className="pill" onClick={() => setAttempt(attempt + 1)}>
+              Try again
+            </button>
           )}
         </section>
       )}
@@ -164,7 +152,7 @@ function SearchScreen({ searches, playlists, youtube }: { searches: string[]; pl
     <div
       className="screen"
       // A search is worth remembering once something in it was used.
-      onClickCapture={(e) => dq && !youtubeId(dq) && (e.target as Element).closest(".row-main, .artist-chip, .card") && addSearch(dq)}
+      onClickCapture={(e) => dq && !youtubeId(dq) && !spotifyLink(dq) && (e.target as Element).closest(".row-main, .artist-chip, .card") && addSearch(dq)}
     >
       <label className="searchbar">
         <SearchNavIcon />
@@ -174,7 +162,7 @@ function SearchScreen({ searches, playlists, youtube }: { searches: string[]; pl
           placeholder="Songs, artists, playlists or a link"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && dq && addSearch(dq)}
+          onKeyDown={(e) => e.key === "Enter" && dq && !spotifyLink(dq) && addSearch(dq)}
           autoComplete="off"
           enterKeyHint="search"
         />
