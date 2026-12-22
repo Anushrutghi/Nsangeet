@@ -17,8 +17,9 @@ android {
         applicationId = "app.wubz.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5.0"
+        // The update check builds an "old" version with -PoldVersion.
+        versionCode = if (project.hasProperty("oldVersion")) 1 else 7
+        versionName = if (project.hasProperty("oldVersion")) "0.0.1" else "0.5.2"
     }
     compileOptions {
         // NewPipeExtractor uses Java APIs that older Android versions lack.

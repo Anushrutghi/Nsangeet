@@ -105,9 +105,15 @@ class Store private constructor(context: Context) {
     /** Saves a list to be found. The same link again updates the playlist and keeps what was found. */
     fun saveImport(link: String, name: String, tracks: List<SpotifyTrack>) {
         val old = _playlists.value.find { it.link == link }
-        val known = old?.wanted.orEmpty().filter { it.song != null }.associateBy { it.track }
+        // Songs that any playlist found before, and those this one looked for in vain, need no new search.
+        val known = _playlists.value.flatMap { it.wanted }.filter { it.song != null }.associateBy { it.track } +
+            old?.wanted.orEmpty().filter { it.done }.associateBy { it.track }
         val wanted = tracks.map { known[it] ?: Wanted(it) }
-        val list = Collection(old?.name ?: name, songsOf(wanted), link, wanted, old?.id ?: newId(), old?.about.orEmpty())
+        val was = songsOf(old?.wanted.orEmpty()).map { it.id }.toSet()
+        val has = old?.songs.orEmpty().map { it.id }.toSet()
+        // Songs you took out stay out, and songs you added stay in.
+        val songs = (songsOf(wanted).filter { it.id in has || it.id !in was } + old?.songs.orEmpty().filter { it.id !in was }).distinctBy { it.id }
+        val list = Collection(old?.name ?: name, songs, link, wanted, old?.id ?: newId(), old?.about.orEmpty())
         _playlists.value = listOf(list) + _playlists.value.filter { it !== old }
         writePlaylists()
     }
