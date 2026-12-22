@@ -4,19 +4,18 @@
 
 import { useSyncExternalStore } from "react";
 import type { SpotifyAnswer } from "../api/spotify/route";
-import { CATALOG } from "./catalog";
+import { CATALOG, TRACK_BY_ID, type Track } from "./catalog";
 import { matcher, spotifyLink, type Named } from "./match";
-import { findOnYouTube } from "./outside";
+import { findOnYouTube, type SearchError } from "./outside";
 import { createPlaylist, editPlaylist, userStore, type Playlist, type Wanted } from "./userdata";
 
 const inCatalog = matcher(CATALOG);
 const AT_ONCE = 3;
-/** How long to wait before going on by itself after YouTube stopped answering. */
-const LATER = 3 * 60_000;
 
 // ---------- which imports are running ----------
 
-type State = "running" | "stuck";
+/** "running", or when it goes on after YouTube stopped answering. */
+type State = "running" | number;
 let states: Record<string, State> = {};
 const listeners = new Set<() => void>();
 function setState(id: string, s: State | null) {
@@ -48,30 +47,47 @@ function settle(id: string, i: number, found: string | null) {
   if (found && !trackIds.includes(found)) {
     // After the closest earlier song that is still in the playlist.
     let at = 0;
-    for (let k = i - 1; k >= 0 && !at; k--) if (wanted[k].id) at = trackIds.indexOf(wanted[k].id!) + 1;
+    // A song that is in the list twice stands where it came first.
+    const first = (k: number) => wanted.findIndex((w) => w.id === wanted[k].id) === k;
+    for (let k = i - 1; k >= 0 && !at; k--) if (wanted[k].id && first(k)) at = trackIds.indexOf(wanted[k].id!) + 1;
     trackIds.splice(at, 0, found);
   }
   editPlaylist(id, { wanted, trackIds });
 }
 
+const same = (a: Named, b: Named) => a.title === b.title && a.artist === b.artist;
+
+/** Finds song `i`, and with it every copy of it in the list. Returns its id, or null if YouTube doesn't have it. */
+async function look(id: string, i: number): Promise<string | null> {
+  const want = get(id)?.wanted?.[i];
+  if (!want) return null;
+  const found = want.id ?? (await findOnYouTube(want))?.id ?? null;
+  get(id)?.wanted?.forEach((w, k) => open(w) && same(w, want) && settle(id, k, found));
+  return found;
+}
+
 /** Looks for every song that is still open, a few at a time. */
 export async function runImport(id: string) {
   if (states[id] === "running") return;
-  const todo = (get(id)?.wanted ?? []).flatMap((w, i) => (open(w) ? [i] : []));
-  if (!todo.length) return;
+  const all = get(id)?.wanted ?? [];
+  const todo = all.flatMap((w, i) => (open(w) && all.findIndex((x) => same(x, w)) === i ? [i] : []));
+  if (!todo.length) return setState(id, null);
   setState(id, "running");
-  let stuck = false;
+  let wait = 0;
   const worker = async () => {
-    for (let i = todo.shift(); i != null && !stuck; i = todo.shift()) {
+    for (let i = todo.shift(); i != null && !wait; i = todo.shift()) {
       const want = get(id)?.wanted?.[i];
       if (!want) return; // the playlist was deleted
+      if (!open(want)) continue; // tapped, and found, in the meantime
       for (let attempt = 1; ; attempt++) {
         try {
-          settle(id, i, (await findOnYouTube(want))?.id ?? null);
+          await look(id, i);
           break;
         } catch (e) {
-          if (attempt === 3 || stuck || (e as Error).message === "busy") {
-            stuck = true; // YouTube can't be reached: leave the rest open
+          const { problem, wait: seconds = 180 } = e as SearchError;
+          // Asking on after a "no" only makes the break longer.
+          if (attempt === 3 || wait || problem === "busy" || problem === "slow-down") {
+            wait = Math.max(wait, seconds);
             break;
           }
           await new Promise((r) => setTimeout(r, attempt * 2000));
@@ -80,8 +96,35 @@ export async function runImport(id: string) {
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, worker));
-  setState(id, stuck ? "stuck" : null);
-  if (stuck) window.setTimeout(() => states[id] === "stuck" && void runImport(id), LATER);
+  const until = Date.now() + wait * 1000;
+  setState(id, wait ? until : null);
+  if (wait) window.setTimeout(() => states[id] === until && void runImport(id), wait * 1000);
+}
+
+/** A tapped song that isn't found yet goes before all others. */
+export async function findNow(id: string, i: number): Promise<Track | null> {
+  const found = await look(id, i);
+  return (found && TRACK_BY_ID.get(found)) || null;
+}
+
+/** The playlist's songs, with those still being looked for at their place between them. */
+export function rowsOf(p: Playlist, tracks: Track[]): (Track | { want: Wanted; at: number })[] {
+  const before: { want: Wanted; at: number }[] = [];
+  const after = new Map<string, { want: Wanted; at: number }[]>();
+  const has = new Set(tracks.map((t) => t.id));
+  let last: string | null = null;
+  const passed = new Set<string>();
+  p.wanted?.forEach((want, at) => {
+    if (want.id && has.has(want.id)) {
+      // A song that is in the list twice stands where it came first.
+      if (!passed.has(want.id)) last = want.id;
+      passed.add(want.id);
+    } else if (open(want)) {
+      if (last) after.set(last, [...(after.get(last) ?? []), { want, at }]);
+      else before.push({ want, at });
+    }
+  });
+  return [...before, ...tracks.flatMap((t) => [t, ...(after.get(t.id) ?? [])])];
 }
 
 /** Goes on with imports that were cut short. */
@@ -100,10 +143,13 @@ export const chooseSong = (id: string, i: number, trackId: string) => settle(id,
 export function importSongs(name: string, songs: Named[], extra: Pick<Playlist, "from" | "link">): string {
   const key = (n: Named) => `${n.title}|${n.artist}`;
   const old = extra.link ? userStore.get().playlists.find((p) => p.link === extra.link) : undefined;
-  const before = new Map((old?.wanted ?? []).map((w) => [key(w), w.id]));
+  // Songs that any playlist found before, and those this one looked for in vain, need no new search.
+  const before = new Map(userStore.get().playlists.flatMap((p) => (p.wanted ?? []).flatMap((w) => (w.id ? [[key(w), w.id] as const] : []))));
+  for (const w of old?.wanted ?? []) if (w.id) before.set(key(w), w.id);
+  const inVain = new Set((old?.wanted ?? []).filter((w) => w.missing).map(key));
   const wanted: Wanted[] = songs.map((n) => {
     const id = before.get(key(n)) ?? inCatalog(n)?.id;
-    return id ? { ...n, id } : { ...n };
+    return id ? { ...n, id } : inVain.has(key(n)) ? { ...n, missing: true } : { ...n };
   });
   let id = old?.id;
   if (old) {
@@ -157,4 +203,11 @@ export function importSpotify(text: string): Promise<Imported> {
     () => going.delete(link.url),
   );
   return job;
+}
+
+/** Reads the playlist's Spotify link again. Returns how many songs are new. */
+export async function updateFromSpotify(p: Playlist): Promise<number> {
+  const had = new Set((p.wanted ?? []).map((w) => `${w.title}|${w.artist}`));
+  await importSpotify(p.link!);
+  return (get(p.id)?.wanted ?? []).filter((w) => !had.has(`${w.title}|${w.artist}`)).length;
 }

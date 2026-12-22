@@ -142,8 +142,8 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
         Storage(model, context)
 
         Heading("About")
-        About("WUBZ ${model.version}", model.update?.let { "Version $it is on the website" } ?: "Music. Unlimited. Made by Anushrut Ghimire.", if (model.update != null) "Update" else "Check for updates") {
-            if (model.update != null) getUpdate(context) else model.checkForUpdate(tell = true)
+        About("WUBZ ${model.version}", model.update?.let { "Version $it is ready" } ?: "Music. Unlimited. Made by Anushrut Ghimire.", if (model.update != null) "Update" else "Check for updates") {
+            if (model.update != null) model.offering = true else model.checkForUpdate(tell = true)
         }
         fun visit(url: String) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
         About("Source code", "WUBZ on GitHub", "Open") { visit("https://github.com/Anushrutghi/Nsangeet") }

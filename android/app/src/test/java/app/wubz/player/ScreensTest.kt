@@ -54,6 +54,7 @@ class ScreensTest {
         shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), Binder())
         model = AppModel(app)
         model.settings.motion = false
+        model.checked = System.currentTimeMillis() // no question to the website
     }
 
     private fun shot(name: String) {
@@ -323,16 +324,32 @@ class ScreensTest {
         val tracks = songs.map { SpotifyTrack(it.title, it.artist, it.duration) }
         val gone = SpotifyTrack("A song nobody has", "Nobody", 200)
         store.saveImport("playlist/abc", "Road trip", tracks.take(3) + gone)
-        fun list() = store.playlists.value.single { it.link == "playlist/abc" }
+        fun list(link: String = "playlist/abc") = store.playlists.value.single { it.link == link }
         store.changeImport("playlist/abc") { w -> w.copy(song = songs.find { it.title == w.track.title }, missing = w.track == gone) }
         assertEquals(songs.take(3), list().songs)
-        // The same link again: one playlist, in the new order, with only the new songs to find.
+        // The same link again: one playlist, in the new order, with only the new songs to find. What YouTube doesn't have waits for "Try again".
         store.saveImport("playlist/abc", "Road trip", listOf(tracks[3], tracks[1], tracks[0], gone))
         assertEquals(listOf(songs[1], songs[0]), list().songs)
-        assertEquals(listOf(tracks[3], gone), list().wanted.filter { !it.done }.map { it.track })
+        assertEquals(listOf(tracks[3]), list().wanted.filter { !it.done }.map { it.track })
         store.restore(store.backup())
         assertEquals(2, list().wanted.count { it.song != null })
         store.changeImport("playlist/abc") { if (it.track == gone) it.copy(missing = true) else it.copy(song = songs.find { s -> s.title == it.track.title }) }
+
+        // An update keeps songs added by hand, and takes what another list found before.
+        val added = model.catalog.songs[12]
+        store.saveImport("playlist/upd", "Update", tracks.take(2))
+        assertEquals(songs.take(2), list("playlist/upd").songs)
+        store.setSongs(list("playlist/upd").id, listOf(songs[1], added))
+        store.saveImport("playlist/upd", "Update", listOf(tracks[0], tracks[1], tracks[3]))
+        assertEquals(listOf(songs[1], songs[3], added), list("playlist/upd").songs)
+        store.removePlaylist(list("playlist/upd").id)
+        // Songs that aren't found yet stand at their place, as on Spotify.
+        val open = SpotifyTrack("Still to find", "Someone", 100)
+        val mixed = Collection("Mixed", songs.take(2), "playlist/x", listOf(Wanted(open), Wanted(tracks[0], songs[0]), Wanted(gone), Wanted(tracks[1], songs[1]), Wanted(tracks[0], songs[0]), Wanted(tracks[3])))
+        assertEquals(
+            listOf("Still to find", songs[0].title, gone.title, songs[1].title, songs[3].title),
+            rowsOf(mixed).map { if (it is Song) it.title else ((it as IndexedValue<*>).value as Wanted).track.title },
+        )
 
         compose.setContent { WubzApp(model, opening = false) }
         tab("Library")
@@ -345,6 +362,21 @@ class ScreensTest {
         store.changeImport("playlist/abc") { if (it.track == gone) it.copy(song = model.catalog.songs[9], missing = false) else it }
         assertEquals(kept + model.catalog.songs[9], list().songs)
         store.removePlaylist(list().id)
+    }
+
+    @Test
+    fun aNewVersionIsOfferedWhenTheAppOpens() {
+        compose.setContent { WubzApp(model, opening = false) }
+        compose.runOnUiThread { model.offer("9.9.9") }
+        compose.waitForIdle()
+        compose.onNodeWithText("Update now").assertExists()
+        shot("update")
+        compose.onNodeWithText("Later").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("New version available").assertExists()
+        compose.onNodeWithText("Update").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Update now").assertExists()
     }
 
     @Test
