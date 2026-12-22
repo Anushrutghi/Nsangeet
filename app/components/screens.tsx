@@ -18,7 +18,8 @@ import { go } from "../lib/nav";
 import { madeForYou, radio } from "../lib/similar";
 import { createPlaylist, deletePlaylist, editPlaylist, toggleLike, tracksOf, type Playlist, type UserData } from "../lib/userdata";
 import { BackIcon, ClockIcon, HeartIcon, ImportIcon, PlayIcon, PlusIcon, RadioIcon, SearchNavIcon, SettingsIcon, ShareIcon, TrashIcon } from "./icons";
-import { ImportMissing, ImportProgress } from "./ImportStatus";
+import { rowsOf, updateFromSpotify } from "../lib/importer";
+import { ImportMissing, ImportProgress, PendingRow } from "./ImportStatus";
 import { Art, Dialog, NameForm, NowCtx, PlayRow, SectionHead, SortableRows, TrackCard, TrackRow, seeded, share, toast, useActions } from "./ui";
 
 // ---------- shared pieces ----------
@@ -369,6 +370,7 @@ type Order = "own" | "title" | "artist" | "plays";
 
 function PlaylistPage({ list }: { list: AnyList }) {
   const [asking, setAsking] = useState<"rename" | "delete" | null>(null);
+  const [updating, setUpdating] = useState(false);
   const [editing, setEditing] = useState(false);
   const [q, setQ] = useState("");
   const [order, setOrder] = useState<Order>("own");
@@ -378,7 +380,18 @@ function PlaylistPage({ list }: { list: AnyList }) {
   const shown = tracks.filter((t) => `${t.title} ${t.artist}`.toLowerCase().includes(word));
   if (order === "title" || order === "artist") shown.sort((a, b) => a[order].localeCompare(b[order]));
   if (order === "plays") shown.sort((a, b) => (b.views ?? 0) - (a.views ?? 0));
+  const waiting = (mine?.wanted ?? []).filter((w) => !w.id && !w.missing).length;
   const minutes = Math.round(tracks.reduce((n, t) => n + (t.duration ?? 0), 0) / 60);
+  const update = async () => {
+    setUpdating(true);
+    try {
+      const n = await updateFromSpotify(mine!);
+      toast(n ? `${n} new ${n === 1 ? "song" : "songs"} from Spotify` : "Already up to date");
+    } catch (e) {
+      toast((e as Error).message);
+    }
+    setUpdating(false);
+  };
   const copy = (name: string) => {
     const p = createPlaylist(name, ids);
     toast(`Saved as ${p.name}`);
@@ -394,7 +407,7 @@ function PlaylistPage({ list }: { list: AnyList }) {
         <div>
           <h1>{list.name}</h1>
           <span className="playlist-meta">
-            {list.note} · {tracks.length} songs{minutes > 0 && ` · ${minutes} min`}
+            {list.note} · {tracks.length + waiting} songs{!waiting && minutes > 0 && ` · ${minutes} min`}
           </span>
           {mine?.about && <p>{mine.about}</p>}
         </div>
@@ -417,6 +430,11 @@ function PlaylistPage({ list }: { list: AnyList }) {
       <div className="chips">
         {mine && (
           <>
+            {mine.from === "spotify" && mine.link && (
+              <button type="button" className="chip" disabled={updating} onClick={() => void update()}>
+                {updating ? "Updating…" : "Update from Spotify"}
+              </button>
+            )}
             <button type="button" className={`chip ${editing ? "on" : ""}`} aria-pressed={editing} onClick={() => setEditing(!editing)}>
               {editing ? "Done" : "Edit songs"}
             </button>
@@ -446,9 +464,13 @@ function PlaylistPage({ list }: { list: AnyList }) {
         <SortableRows tracks={tracks} from={list.name} onChange={(t) => editPlaylist(mine.id, { trackIds: t.map((x) => x.id) })} />
       ) : (
         <div className="list">
-          {shown.map((t, i) => (
-            <TrackRow key={t.id} track={t} list={shown} from={list.name} index={i + 1} />
-          ))}
+          {(mine && order === "own" && !word ? rowsOf(mine, shown) : shown).map((t, i) =>
+            "want" in t ? (
+              <PendingRow key={`w${t.at}`} list={mine!} want={t.want} at={t.at} index={i + 1} />
+            ) : (
+              <TrackRow key={t.id} track={t} list={shown} from={list.name} index={i + 1} />
+            ),
+          )}
         </div>
       )}
       {mine && <ImportMissing list={mine} />}

@@ -46,10 +46,13 @@ class Spotify(private val client: OkHttpClient, private val source: SearchSource
      * title, version, artist and length must agree. Blocks.
      */
     fun match(track: SpotifyTrack, catalog: List<Song> = emptyList()): Song? {
-        pick(track, catalog)?.let { return it }
+        here(track, catalog)?.let { return it }
         for (kind in Kind.entries) pick(track, source.page("${track.title} ${track.artist}", kind, null).songs)?.let { return it }
         return null
     }
+
+    /** The same song in WUBZ itself: needs no search. */
+    fun here(track: SpotifyTrack, catalog: List<Song>): Song? = pick(track, catalog)
 
     private fun pick(track: SpotifyTrack, songs: List<Song>): Song? {
         val title = plain(clean(track.title))
