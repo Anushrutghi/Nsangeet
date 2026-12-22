@@ -1,86 +1,33 @@
 "use client";
 
-import { memo, useContext, useDeferredValue, useMemo, useRef, useState } from "react";
+import { memo, useContext, useMemo, useState, useSyncExternalStore } from "react";
 import {
+  ARTISTS,
   CATALOG,
-  LANGS,
+  HITS,
+  NEPAL_HITS,
   PLAYLISTS,
+  REMIXES,
   TRACK_BY_ID,
-  primaryArtist,
+  plays,
   thumb,
-  type Lang,
-  type Playlist,
+  type ArtistInfo,
   type Track,
 } from "../lib/catalog";
-import {
-  BackIcon,
-  CloseIcon,
-  PlayIcon,
-  SearchNavIcon,
-  ShuffleIcon,
-} from "./icons";
-import { Art, NowCtx, SectionHead, TrackCard, TrackRow, useActions } from "./ui";
+import { go } from "../lib/nav";
+import { madeForYou, radio } from "../lib/similar";
+import { createPlaylist, deletePlaylist, editPlaylist, toggleLike, tracksOf, type Playlist, type UserData } from "../lib/userdata";
+import { BackIcon, ClockIcon, HeartIcon, ImportIcon, PlayIcon, PlusIcon, RadioIcon, SearchNavIcon, SettingsIcon, ShareIcon, TrashIcon } from "./icons";
+import { ImportMissing, ImportProgress } from "./ImportStatus";
+import { Art, Dialog, NameForm, NowCtx, PlayRow, SectionHead, SortableRows, TrackCard, TrackRow, seeded, share, toast, useActions } from "./ui";
 
-// ---------- helpers ----------
+// ---------- shared pieces ----------
 
-function seeded(list: Track[], seed: number) {
-  // Deterministic shuffle so server and client render the same order.
-  const out = [...list];
-  let s = seed;
-  for (let i = out.length - 1; i > 0; i--) {
-    s = (Math.imul(s ^ (s >>> 15), 2246822507) + 0x9e3779b9) >>> 0;
-    const j = s % (i + 1);
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
-}
-
-function interleave(...lists: Track[][]) {
-  const out: Track[] = [];
-  const n = Math.max(...lists.map((l) => l.length));
-  for (let i = 0; i < n; i++) for (const l of lists) if (l[i]) out.push(l[i]);
-  return out;
-}
-
-const BY_LANG: Record<Lang, Track[]> = {
-  ne: CATALOG.filter((t) => t.lang === "ne"),
-  hi: CATALOG.filter((t) => t.lang === "hi"),
-  en: CATALOG.filter((t) => t.lang === "en"),
-};
-
-export type ArtistInfo = { name: string; tracks: Track[]; lang: Lang };
-
-export const ARTISTS: ArtistInfo[] = (() => {
-  const map = new Map<string, Track[]>();
-  for (const t of CATALOG) {
-    const a = primaryArtist(t.artist);
-    map.set(a, [...(map.get(a) ?? []), t]);
-  }
-  return [...map.entries()]
-    .map(([name, tracks]) => ({ name, tracks, lang: tracks[0].lang }))
-    .sort(
-      (a, b) =>
-        b.tracks.length - a.tracks.length || a.name.localeCompare(b.name),
-    );
-})();
-
-export const ARTIST_BY_NAME = new Map(ARTISTS.map((a) => [a.name, a]));
-
-function Carousel({
-  title,
-  sub,
-  tracks,
-  from,
-}: {
-  title: string;
-  sub?: string;
-  tracks: Track[];
-  from: string;
-}) {
+function Carousel({ title, tracks, from = title }: { title: string; tracks: Track[]; from?: string }) {
   if (!tracks.length) return null;
   return (
     <section className="section">
-      <SectionHead title={title} sub={sub} />
+      <SectionHead title={title} />
       <div className="carousel">
         {tracks.map((t) => (
           <TrackCard key={t.id} track={t} list={tracks} from={from} />
@@ -90,97 +37,14 @@ function Carousel({
   );
 }
 
-/** One song each from the first few artists, so the cover deck has variety. */
-function headliners(lang: Lang, n: number) {
-  const seen = new Set<string>();
-  return BY_LANG[lang]
-    .filter((t) => {
-      const who = primaryArtist(t.artist);
-      return !seen.has(who) && !!seen.add(who);
-    })
-    .slice(0, n);
-}
-
-/** Swipeable deck of covers. Tap a side cover to bring it forward. */
-function CoverDeck({ tracks }: { tracks: Track[] }) {
-  const a = useActions();
-  const now = useContext(NowCtx);
-  const [i, setI] = useState(0);
-  const [dir, setDir] = useState<1 | -1>(1);
-  const from = useRef<number | null>(null);
-  const swiped = useRef(false);
-  const n = tracks.length;
-  const half = Math.floor(n / 2);
-  const mid = tracks[i];
-  const go = (by: number) => {
-    setDir(by < 0 ? -1 : 1);
-    setI((v) => (v + by + n) % n);
-  };
-  return (
-    <section className="cover-deck" aria-label="Featured songs">
-      <div
-        className="covers"
-        onPointerDown={(e) => {
-          from.current = e.clientX;
-          swiped.current = false;
-        }}
-        onPointerUp={(e) => {
-          const dx = from.current == null ? 0 : e.clientX - from.current;
-          from.current = null;
-          if (Math.abs(dx) < 36) return;
-          swiped.current = true;
-          go(dx < 0 ? 1 : -1);
-        }}
-        onPointerCancel={() => {
-          from.current = null;
-        }}
-      >
-        {tracks.map((t, k) => {
-          const o = ((k - i + n + half) % n) - half;
-          const far = Math.abs(o);
-          return (
-            <button
-              key={t.id}
-              type="button"
-              className="cover"
-              style={{ "--o": o, "--far": far, zIndex: 10 - far } as React.CSSProperties}
-              aria-label={o === 0 ? `Play ${t.title}` : `Show ${t.title}`}
-              tabIndex={far > 1 ? -1 : 0}
-              onClick={() => {
-                if (swiped.current) swiped.current = false;
-                else if (o === 0) a.play(tracks, t, "Featured");
-                else go(o);
-              }}
-            >
-              <Art track={t} big />
-            </button>
-          );
-        })}
-      </div>
-      <div className="cover-meta" key={mid.id} style={{ "--dir": dir } as React.CSSProperties}>
-        <h1>{mid.title}</h1>
-        <p>{mid.artist}</p>
-      </div>
-      <button type="button" className="pill primary" onClick={() => a.play(tracks, mid, "Featured")}>
-        <PlayIcon size={22} /> {now === mid.id ? "Play again" : "Play"}
-      </button>
-    </section>
-  );
-}
-
-function ArtistStrip({ artists }: { artists: ArtistInfo[] }) {
+function ArtistStrip({ artists, title = "Artists" }: { artists: ArtistInfo[]; title?: string }) {
   const a = useActions();
   return (
     <section className="section">
-      <SectionHead title="Artists" sub="Tap to open" />
+      <SectionHead title={title} />
       <div className="carousel artists">
         {artists.map((ar) => (
-          <button
-            key={ar.name}
-            type="button"
-            className="artist"
-            onClick={() => a.openArtist(ar.name)}
-          >
+          <button key={ar.name} type="button" className="artist" onClick={() => a.openArtist(ar.name)}>
             <span className="artist-pic">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={thumb(ar.tracks[0])} alt="" loading="lazy" />
@@ -194,11 +58,10 @@ function ArtistStrip({ artists }: { artists: ArtistInfo[] }) {
   );
 }
 
-function Mosaic({ tracks }: { tracks: Track[] }) {
-  const four = tracks.slice(0, 4);
+export function Mosaic({ tracks }: { tracks: Track[] }) {
   return (
     <span className="mosaic">
-      {four.map((t) => (
+      {tracks.slice(0, 4).map((t) => (
         // eslint-disable-next-line @next/next/no-img-element
         <img key={t.id} src={thumb(t)} alt="" loading="lazy" />
       ))}
@@ -206,608 +69,479 @@ function Mosaic({ tracks }: { tracks: Track[] }) {
   );
 }
 
-function PlaylistStrip() {
+/** Your own playlists, then the ones that come with WUBZ. */
+export type AnyList = { id: string; name: string; note: string; tracks: Track[]; mine?: Playlist };
+export const allLists = (mine: Playlist[]): AnyList[] => [
+  ...mine.map((p) => ({ id: p.id, name: p.name, note: p.from === "spotify" ? "From Spotify" : "Playlist", tracks: tracksOf(p.trackIds), mine: p })),
+  ...PLAYLISTS.map((p) => ({ id: p.id, name: p.name, note: `By ${p.owner}`, tracks: p.tracks })),
+];
+
+export function ListCard({ list }: { list: AnyList }) {
   const a = useActions();
-  if (!PLAYLISTS.length) return null;
+  return (
+    <button type="button" className="card" onClick={() => a.openPlaylist(list.id)}>
+      <span className="card-art">
+        <Mosaic tracks={list.tracks} />
+      </span>
+      <span className="card-title">{list.name}</span>
+      <span className="card-sub">
+        {list.note} · {list.tracks.length} songs
+      </span>
+    </button>
+  );
+}
+
+const Back = ({ to = "/library" }: { to?: string }) => (
+  <button type="button" className="icon-btn back" aria-label="Back" onClick={() => (history.length > 1 ? history.back() : go(to))}>
+    <BackIcon />
+  </button>
+);
+
+// ---------- Home ----------
+
+/** One place in the all-time chart. */
+function Hit({ track, rank }: { track: Track; rank: number }) {
+  const a = useActions();
+  const now = useContext(NowCtx) === track.id;
+  return (
+    <button type="button" className={`hit ${now ? "now" : ""}`} onClick={() => a.play(HITS, track, "All-time hits")}>
+      <b className="rank">{rank}</b>
+      <Art track={track} />
+      <span className="hit-text">
+        <span className="row-title">{track.title}</span>
+        <span className="row-sub">{track.artist}</span>
+      </span>
+      <small className="plays">{plays(track)}</small>
+    </button>
+  );
+}
+
+function Chart() {
+  const [all, setAll] = useState(false);
   return (
     <section className="section">
-      <SectionHead title="Your playlists" sub="Imported from Spotify" />
-      <div className="carousel">
-        {PLAYLISTS.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            className="card"
-            onClick={() => a.openPlaylist(p.id)}
-          >
-            <span className="card-art">
-              <Mosaic tracks={p.tracks} />
-            </span>
-            <span className="card-title">{p.name}</span>
-            <span className="card-sub">Playlist · {p.tracks.length} songs</span>
-          </button>
+      <SectionHead title="All-time hits">
+        <small>Ranked by YouTube views</small>
+      </SectionHead>
+      <div className="hits">
+        {HITS.slice(0, all ? 100 : 12).map((t, i) => (
+          <Hit key={t.id} track={t} rank={i + 1} />
         ))}
+      </div>
+      <button type="button" className="pill hits-more" aria-expanded={all} onClick={() => setAll(!all)}>
+        {all ? "Show less" : "Show all 100"}
+      </button>
+    </section>
+  );
+}
+
+function Hero() {
+  const top = HITS[0];
+  return (
+    <section className="hero">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={`https://i.ytimg.com/vi/${top.videoIds[0]}/maxresdefault.jpg`} alt="" fetchPriority="high" />
+      <div>
+        <h1>All-time hits</h1>
+        <p>
+          The 100 most played songs on WUBZ. Number one is {top.title}, with {plays(top)}.
+        </p>
+        <PlayRow tracks={HITS} from="All-time hits" />
       </div>
     </section>
   );
 }
 
-export const PlaylistScreen = memo(function PlaylistScreen({
-  playlist,
-  onBack,
-}: {
-  playlist: Playlist;
-  onBack: () => void;
-}) {
-  const a = useActions();
-  const t = playlist.tracks;
+function Tile({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
   return (
-    <div className="screen artist-page">
-      <div className="playlist-hero">
-        <button
-          type="button"
-          className="icon-btn back"
-          aria-label="Back"
-          onClick={onBack}
-        >
-          <BackIcon />
-        </button>
-        <span className="playlist-cover">
-          <Mosaic tracks={t} />
-        </span>
-        <div>
-          <span className="section-sub">Playlist · from Spotify</span>
-          <h1>{playlist.name}</h1>
-          <span className="playlist-meta">
-            {playlist.owner} · {t.length} songs
-          </span>
-        </div>
-      </div>
-      <div className="play-row">
-        <button
-          type="button"
-          className="pill primary"
-          onClick={() => t[0] && a.play(t, t[0], playlist.name)}
-        >
-          <PlayIcon size={20} /> Play
-        </button>
-        <button
-          type="button"
-          className="pill"
-          onClick={() => {
-            const mix = seeded(t, Date.now() % 100000);
-            if (mix[0]) a.play(mix, mix[0], playlist.name);
-          }}
-        >
-          <ShuffleIcon size={18} /> Shuffle
-        </button>
-      </div>
-      <div className="list">
-        {t.map((tr, i) => (
-          <TrackRow
-            key={tr.id}
-            track={tr}
-            list={t}
-            from={playlist.name}
-            index={i + 1}
-          />
-        ))}
-      </div>
-    </div>
-  );
-});
-
-export function LangChips({
-  value,
-  onChange,
-}: {
-  value: Lang | "all";
-  onChange: (l: Lang | "all") => void;
-}) {
-  return (
-    <div className="chips">
-      {LANGS.map((l) => (
-        <button
-          key={l.id}
-          type="button"
-          className={`chip ${value === l.id ? "on" : ""}`}
-          onClick={() => onChange(l.id)}
-        >
-          {l.id === "all" ? "All" : l.native}
-        </button>
-      ))}
-    </div>
+    <button type="button" className="tile" onClick={onClick}>
+      <span className="tile-ic">{icon}</span>
+      <b>{label}</b>
+    </button>
   );
 }
 
-// ---------- Home ----------
+const greeting = () => {
+  const h = new Date().getHours();
+  return h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+};
+const never = () => () => {};
 
-export const Home = memo(function Home({
-  lang,
-  onLang,
-  recents,
-  likes,
-}: {
-  lang: Lang | "all";
-  onLang: (l: Lang | "all") => void;
-  recents: string[];
-  likes: string[];
-}) {
-  const featured = useMemo(
-    () =>
-      lang === "all"
-        ? interleave(headliners("ne", 3), headliners("hi", 2), headliners("en", 2))
-        : headliners(lang, 7),
-    [lang],
-  );
-  const quick = useMemo(() => {
-    const src =
-      lang === "all"
-        ? interleave(
-            seeded(BY_LANG.ne, 7),
-            seeded(BY_LANG.hi, 11),
-            seeded(BY_LANG.en, 13),
-          )
-        : seeded(BY_LANG[lang], 17);
-    return src.slice(0, 20);
-  }, [lang]);
-
-  const recentTracks = useMemo(
-    () =>
-      recents
-        .map((id) => TRACK_BY_ID.get(id))
-        .filter((t): t is Track => !!t && (lang === "all" || t.lang === lang))
-        .slice(0, 20),
-    [recents, lang],
-  );
-  const likedTracks = useMemo(
-    () =>
-      likes
-        .map((id) => TRACK_BY_ID.get(id))
-        .filter((t): t is Track => !!t)
-        .slice(0, 20),
-    [likes],
-  );
-
-  const artists = useMemo(
-    () => ARTISTS.filter((a) => lang === "all" || a.lang === lang).slice(0, 18),
-    [lang],
-  );
-
-  // Per-artist mixes for a single language; per-language charts for "All".
-  const rails = useMemo(() => {
-    if (lang === "all")
-      return [
-        {
-          title: "नेपाली Top Hits",
-          sub: "Nepali",
-          tracks: BY_LANG.ne.slice(0, 24),
-        },
-        {
-          title: "Bollywood Hits",
-          sub: "हिन्दी",
-          tracks: BY_LANG.hi.slice(0, 24),
-        },
-        {
-          title: "Global Hits",
-          sub: "English",
-          tracks: BY_LANG.en.slice(0, 24),
-        },
-        {
-          title: "Fresh finds",
-          sub: "Deeper cuts",
-          tracks: seeded(CATALOG, 99).slice(0, 24),
-        },
-      ];
-    return artists
-      .slice(0, 6)
-      .map((a) => ({ title: a.name, sub: "Artist mix", tracks: a.tracks }));
-  }, [lang, artists]);
-
+export const Home = memo(function Home({ user }: { user: UserData }) {
+  const a = useActions();
+  const hello = useSyncExternalStore(never, greeting, () => "Welcome");
+  const recent = useMemo(() => tracksOf(user.recents).slice(0, 20), [user.recents]);
+  const mine = useMemo(() => madeForYou(tracksOf([...user.likes, ...user.recents])), [user.likes, user.recents]);
+  const lists = allLists(user.playlists);
   return (
     <div className="screen home">
-      <LangChips value={lang} onChange={onLang} />
-
-      <div className="lang-swap" key={lang}>
-        <CoverDeck tracks={featured} />
-        {recentTracks.length > 0 && (
-          <Carousel
-            title="Listen again"
-            sub="Recently played"
-            tracks={recentTracks}
-            from="Listen again"
-          />
-        )}
-
-        <section className="section">
-          <SectionHead title="Quick picks" sub="Start a mix" />
-          <div className="quick-grid">
-            {quick.map((t) => (
-              <TrackRow key={t.id} track={t} list={quick} from="Quick picks" />
-            ))}
-          </div>
-        </section>
-
-        {lang === "all" && <PlaylistStrip />}
-
-        {rails.slice(0, 2).map((r) => (
-          <Carousel
-            key={r.title}
-            title={r.title}
-            sub={r.sub}
-            tracks={r.tracks}
-            from={r.title}
-          />
-        ))}
-
-        <ArtistStrip artists={artists} />
-
-        {likedTracks.length > 0 && (
-          <Carousel
-            title="Your likes"
-            sub="Liked songs"
-            tracks={likedTracks}
-            from="Liked songs"
-          />
-        )}
-
-        {rails.slice(2).map((r) => (
-          <Carousel
-            key={r.title}
-            title={r.title}
-            sub={r.sub}
-            tracks={r.tracks}
-            from={r.title}
-          />
+      <div className="home-top">
+        <h2>
+          {hello}
+          {user.settings.name && `, ${user.settings.name}`}
+        </h2>
+        <button type="button" className="icon-btn" aria-label="Settings" onClick={() => go("/settings")}>
+          <SettingsIcon />
+        </button>
+      </div>
+      <button type="button" className="searchbar" onClick={() => go("/search")}>
+        <SearchNavIcon /> Search songs, artists or paste a link
+      </button>
+      <Hero />
+      <div className="tiles">
+        <Tile icon={<HeartIcon filled />} label="Liked songs" onClick={() => go("/liked")} />
+        <Tile icon={<ClockIcon />} label="History" onClick={() => go("/history")} />
+        <Tile icon={<ImportIcon />} label="Import playlist" onClick={() => go("/import/spotify")} />
+        {lists.slice(0, 3).map((p) => (
+          <Tile key={p.id} icon={<Mosaic tracks={p.tracks} />} label={p.name} onClick={() => a.openPlaylist(p.id)} />
         ))}
       </div>
+      <Carousel title="Continue listening" tracks={recent} />
+      <Carousel title="Made for you" tracks={mine} />
+      <Chart />
+      <Carousel title="Biggest in Nepal" tracks={NEPAL_HITS} />
+      <ArtistStrip artists={ARTISTS.slice(0, 18)} />
     </div>
   );
 });
 
-// ---------- Search ----------
+// ---------- Discover ----------
 
-export const SearchScreen = memo(function SearchScreen() {
-  const [q, setQ] = useState("");
-  const [lang, setLang] = useState<Lang | "all">("all");
-  const dq = useDeferredValue(q);
+const biggest = (lang: string, n = 30) =>
+  CATALOG.filter((t) => t.lang === lang)
+    .sort((a, b) => (b.views ?? 0) - (a.views ?? 0))
+    .slice(0, n);
+const HINDI = biggest("hi");
+const GLOBAL = HITS.filter((t) => t.lang !== "hi" && t.lang !== "ne").slice(0, 30);
+// Least played songs by artists who have at least one big hit.
+const GEMS = ARTISTS.filter((ar) => ar.tracks.length > 3 && ar.tracks.some((t) => (t.views ?? 0) > 1e8))
+  .map((ar) => [...ar.tracks].sort((a, b) => (a.views ?? 0) - (b.views ?? 0))[0])
+  .slice(0, 24);
+const FRESH = seeded(CATALOG, 99).slice(0, 24);
+
+export const Discover = memo(function Discover({ recents }: { recents: string[] }) {
   const a = useActions();
-
-  const results = useMemo(() => {
-    const s = dq.trim().toLowerCase();
-    if (!s) return [];
-    return CATALOG.filter(
-      (t) =>
-        (lang === "all" || t.lang === lang) &&
-        (t.title.toLowerCase().includes(s) ||
-          t.artist.toLowerCase().includes(s)),
-    );
-  }, [dq, lang]);
-
-  const artistHits = useMemo(() => {
-    const s = dq.trim().toLowerCase();
-    if (!s) return [];
-    return ARTISTS.filter((ar) => ar.name.toLowerCase().includes(s)).slice(
-      0,
-      8,
-    );
-  }, [dq]);
-
+  const last = tracksOf(recents)[0] as Track | undefined;
+  const surprise = () => a.radio(CATALOG[Math.floor(Math.random() * CATALOG.length)]);
   return (
-    <div className="screen search">
-      <label className="searchbar">
-        <SearchNavIcon />
-        <input
-          id="app-search"
-          type="search"
-          placeholder="Songs, artists…"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          autoComplete="off"
-        />
-        {q && (
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Clear"
-            onClick={() => setQ("")}
-          >
-            <CloseIcon size={20} />
-          </button>
-        )}
-      </label>
-      <LangChips value={lang} onChange={setLang} />
-
-      {!dq.trim() && (
-        <section className="section">
-          <SectionHead title="Browse" sub="Moods & languages" />
-          <div className="browse-grid">
-            {(
-              [
-                ["नेपाली", "ne", "#c0392b"],
-                ["हिन्दी", "hi", "#d68910"],
-                ["English", "en", "#2e86c1"],
-              ] as const
-            ).map(([label, l, c]) => (
-              <button
-                key={l}
-                type="button"
-                className="browse-tile"
-                style={{ background: c }}
-                onClick={() => {
-                  const list = BY_LANG[l];
-                  a.play(list, list[0], `${label} hits`);
-                }}
-              >
-                <b>{label}</b>
-                <small>{BY_LANG[l].length} songs · Play all</small>
-              </button>
-            ))}
-            <button
-              type="button"
-              className="browse-tile"
-              style={{ background: "#7d3c98" }}
-              onClick={() => {
-                const mix = seeded(CATALOG, Date.now() % 100000);
-                a.play(mix, mix[0], "Shuffle all");
-              }}
-            >
-              <b>Shuffle all</b>
-              <small>{CATALOG.length} songs</small>
-            </button>
-          </div>
-        </section>
-      )}
-
-      {artistHits.length > 0 && (
-        <div className="chips artist-chips">
-          {artistHits.map((ar) => (
-            <button
-              key={ar.name}
-              type="button"
-              className="chip artist-chip"
-              onClick={() => a.openArtist(ar.name)}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={thumb(ar.tracks[0])} alt="" />
-              {ar.name}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {dq.trim() && (
-        <div className="list">
-          {results.length === 0 && (
-            <div className="empty">No results for “{dq}”</div>
-          )}
-          {results.map((t) => (
-            <TrackRow
-              key={t.id}
-              track={t}
-              list={results}
-              from={`Search “${dq}”`}
-            />
-          ))}
-        </div>
-      )}
+    <div className="screen">
+      <h1>Discover</h1>
+      <div className="tiles">
+        <Tile icon={<RadioIcon size={24} />} label="Surprise me" onClick={surprise} />
+        {last && <Tile icon={<Art track={last} />} label={`Radio: ${last.title}`} onClick={() => a.radio(last)} />}
+        {ARTISTS.slice(0, 6).map((ar) => (
+          <Tile key={ar.name} icon={<Art track={ar.tracks[0]} />} label={`${ar.name} radio`} onClick={() => a.radio(ar.tracks[0])} />
+        ))}
+      </div>
+      <Carousel title="Fresh finds" tracks={FRESH} />
+      <Carousel title="Nepali discoveries" tracks={NEPAL_HITS} />
+      <Carousel title="Hindi hits" tracks={HINDI} />
+      <Carousel title="Global hits" tracks={GLOBAL} />
+      <Carousel title="Hidden gems" tracks={GEMS} />
+      <Carousel title="DJ remixes" tracks={REMIXES} />
+      <ArtistStrip artists={ARTISTS.slice(0, 40)} />
     </div>
   );
 });
 
 // ---------- Library ----------
 
-export const LibraryScreen = memo(function LibraryScreen({
-  likes,
-  recents,
-  queue,
-  upNext,
-  onDequeue,
-  onClearQueue,
-}: {
-  likes: string[];
-  recents: string[];
-  queue: Track[];
-  upNext: Track | null;
-  onDequeue: (id: string) => void;
-  onClearQueue: () => void;
-}) {
-  const [tab, setTab] = useState<"liked" | "recent" | "queue">("liked");
-  const a = useActions();
-  const liked = useMemo(
-    () => likes.map((id) => TRACK_BY_ID.get(id)).filter((t): t is Track => !!t),
-    [likes],
-  );
-  const recent = useMemo(
-    () =>
-      recents.map((id) => TRACK_BY_ID.get(id)).filter((t): t is Track => !!t),
-    [recents],
-  );
-  const list = tab === "liked" ? liked : tab === "recent" ? recent : queue;
-
+export const LibraryScreen = memo(function LibraryScreen({ user }: { user: UserData }) {
+  const [naming, setNaming] = useState(false);
+  const [sort, setSort] = useState<"new" | "name">("new");
+  const lists = allLists(user.playlists);
+  if (sort === "name") lists.sort((x, y) => x.name.localeCompare(y.name));
+  const artists = useMemo(() => {
+    const songs = new Set([...user.likes, ...user.recents]);
+    return ARTISTS.filter((ar) => ar.tracks.some((t) => songs.has(t.id))).slice(0, 24);
+  }, [user.likes, user.recents]);
   return (
     <div className="screen library">
-      <PlaylistStrip />
-      <div className="chips">
-        <button
-          type="button"
-          className={`chip ${tab === "liked" ? "on" : ""}`}
-          onClick={() => setTab("liked")}
-        >
-          Liked · {liked.length}
-        </button>
-        <button
-          type="button"
-          className={`chip ${tab === "recent" ? "on" : ""}`}
-          onClick={() => setTab("recent")}
-        >
-          Recently played
-        </button>
-        <button
-          type="button"
-          className={`chip ${tab === "queue" ? "on" : ""}`}
-          onClick={() => setTab("queue")}
-        >
-          Queue · {queue.length}
-        </button>
+      <h1>Your library</h1>
+      <div className="tiles">
+        <Tile icon={<HeartIcon filled />} label={`Liked songs · ${user.likes.length}`} onClick={() => go("/liked")} />
+        <Tile icon={<ClockIcon />} label="Listening history" onClick={() => go("/history")} />
+        <Tile icon={<PlayIcon />} label="Queue" onClick={() => go("/queue")} />
+        <Tile icon={<ImportIcon />} label="Import playlist" onClick={() => go("/import/spotify")} />
       </div>
-
-      {tab !== "queue" && list.length > 0 && (
-        <div className="play-row">
-          <button
-            type="button"
-            className="pill primary"
-            onClick={() =>
-              a.play(
-                list,
-                list[0],
-                tab === "liked" ? "Liked songs" : "Recently played",
-              )
-            }
-          >
-            <PlayIcon size={20} /> Play
+      <section className="section">
+        <SectionHead title="Playlists">
+          <button type="button" className="chip" onClick={() => setSort(sort === "new" ? "name" : "new")}>
+            {sort === "new" ? "Newest first" : "A to Z"}
           </button>
-          <button
-            type="button"
-            className="pill"
-            onClick={() => {
-              const mix = seeded(list, Date.now() % 100000);
-              a.play(
-                mix,
-                mix[0],
-                tab === "liked" ? "Liked songs" : "Recently played",
-              );
+        </SectionHead>
+        <div className="grid">
+          <button type="button" className="card" onClick={() => setNaming(true)}>
+            <span className="card-art new-list">
+              <PlusIcon size={36} />
+            </span>
+            <span className="card-title">New playlist</span>
+          </button>
+          {lists.map((p) => (
+            <ListCard key={p.id} list={p} />
+          ))}
+        </div>
+      </section>
+      {artists.length > 0 && <ArtistStrip artists={artists} title="Artists you play" />}
+      {naming && (
+        <Dialog title="New playlist" onClose={() => setNaming(false)}>
+          <NameForm
+            action="Create"
+            onDone={(name) => {
+              setNaming(false);
+              go(`/playlist?id=${createPlaylist(name).id}`);
             }}
-          >
-            <ShuffleIcon size={18} /> Shuffle
-          </button>
-        </div>
-      )}
-
-      {tab === "queue" && (
-        <div className="queue-head">
-          <span>
-            {upNext ? (
-              <>
-                Next on the other deck: <b>{upNext.title}</b>
-              </>
-            ) : (
-              "AutoMix keeps playing from your current list"
-            )}
-          </span>
-          {queue.length > 0 && (
-            <button type="button" className="text-btn" onClick={onClearQueue}>
-              Clear
-            </button>
-          )}
-        </div>
-      )}
-
-      <div className="list">
-        {list.length === 0 && (
-          <div className="empty">
-            {tab === "liked"
-              ? "Tap ♥ on any song to save it here."
-              : tab === "recent"
-                ? "Songs you play show up here."
-                : "Queue is empty — use “Play next” or “Add to queue” from any song’s ⋮ menu."}
-          </div>
-        )}
-        {list.map((t, i) => (
-          <TrackRow
-            key={t.id}
-            track={t}
-            list={list}
-            from={
-              tab === "liked"
-                ? "Liked songs"
-                : tab === "recent"
-                  ? "Recently played"
-                  : "Queue"
-            }
-            index={tab === "queue" ? i + 1 : undefined}
-            extra={
-              tab === "queue" ? (
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Remove from queue"
-                  onClick={() => onDequeue(t.id)}
-                >
-                  <CloseIcon size={18} />
-                </button>
-              ) : undefined
-            }
           />
-        ))}
-      </div>
+        </Dialog>
+      )}
     </div>
   );
 });
 
-// ---------- Artist page ----------
+export function LikedScreen({ likes }: { likes: string[] }) {
+  const tracks = tracksOf(likes);
+  return (
+    <div className="screen">
+      <Back />
+      <h1>Liked songs</h1>
+      <PlayRow tracks={tracks} from="Liked songs" />
+      {!tracks.length && <p className="empty">Songs you like are kept here. Use the heart on any song.</p>}
+      <div className="list">
+        {tracks.map((t) => (
+          <TrackRow key={t.id} track={t} list={tracks} from="Liked songs" />
+        ))}
+      </div>
+    </div>
+  );
+}
 
-export const ArtistScreen = memo(function ArtistScreen({
-  artist,
-  onBack,
-}: {
-  artist: ArtistInfo;
-  onBack: () => void;
-}) {
+export function HistoryScreen({ user }: { user: UserData }) {
+  const days: { day: string; tracks: Track[] }[] = [];
+  for (const p of user.history.slice(0, 300)) {
+    const t = TRACK_BY_ID.get(p.id);
+    if (!t) continue;
+    const day = new Date(p.at).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+    if (days.at(-1)?.day !== day) days.push({ day, tracks: [] });
+    const d = days.at(-1)!;
+    if (!d.tracks.includes(t)) d.tracks.push(t);
+  }
+  return (
+    <div className="screen">
+      <Back />
+      <h1>Listening history</h1>
+      {!days.length && <p className="empty">{user.settings.history ? "Songs you play are listed here." : "History is off. You can turn it on in Settings."}</p>}
+      {days.map((d) => (
+        <section key={d.day} className="section">
+          <SectionHead title={d.day} />
+          <div className="list">
+            {d.tracks.map((t) => (
+              <TrackRow key={t.id} track={t} list={d.tracks} from="History" />
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+// ---------- one playlist ----------
+
+/** A link that carries the whole playlist, so it opens on any device. */
+const shareLink = (name: string, ids: string[]) => `${location.origin}/playlist?${new URLSearchParams({ name, songs: ids.join("~") })}`;
+
+export function PlaylistScreen({ query, playlists }: { query: URLSearchParams; playlists: Playlist[] }) {
+  const id = query.get("id");
+  const shared = query.get("songs");
+  const list: AnyList | undefined = shared
+    ? { id: "", name: (query.get("name") ?? "Shared playlist").slice(0, 80), note: "Shared with you", tracks: tracksOf(shared.split("~").slice(0, 500)) }
+    : allLists(playlists).find((p) => p.id === id);
+  if (!list)
+    return (
+      <div className="screen">
+        <Back />
+        <p className="empty">This playlist isn’t on this device.</p>
+      </div>
+    );
+  return <PlaylistPage key={list.id} list={list} />;
+}
+
+type Order = "own" | "title" | "artist" | "plays";
+
+function PlaylistPage({ list }: { list: AnyList }) {
+  const [asking, setAsking] = useState<"rename" | "delete" | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [q, setQ] = useState("");
+  const [order, setOrder] = useState<Order>("own");
+  const { mine, tracks } = list;
+  const ids = tracks.map((t) => t.id);
+  const word = q.trim().toLowerCase();
+  const shown = tracks.filter((t) => `${t.title} ${t.artist}`.toLowerCase().includes(word));
+  if (order === "title" || order === "artist") shown.sort((a, b) => a[order].localeCompare(b[order]));
+  if (order === "plays") shown.sort((a, b) => (b.views ?? 0) - (a.views ?? 0));
+  const minutes = Math.round(tracks.reduce((n, t) => n + (t.duration ?? 0), 0) / 60);
+  const copy = (name: string) => {
+    const p = createPlaylist(name, ids);
+    toast(`Saved as ${p.name}`);
+    go(`/playlist?id=${p.id}`);
+  };
+  return (
+    <div className="screen artist-page">
+      <div className="playlist-hero">
+        <Back />
+        <span className="playlist-cover">
+          <Mosaic tracks={tracks} />
+        </span>
+        <div>
+          <h1>{list.name}</h1>
+          <span className="playlist-meta">
+            {list.note} · {tracks.length} songs{minutes > 0 && ` · ${minutes} min`}
+          </span>
+          {mine?.about && <p>{mine.about}</p>}
+        </div>
+      </div>
+      <PlayRow tracks={shown} from={list.name}>
+        {!mine && (
+          <button type="button" className="pill" onClick={() => copy(list.name)}>
+            <PlusIcon size={20} /> Save a copy
+          </button>
+        )}
+        <button type="button" className="icon-btn" aria-label="Share playlist" disabled={!ids.length} onClick={() => void share(list.name, shareLink(list.name, ids))}>
+          <ShareIcon />
+        </button>
+        {mine && (
+          <button type="button" className="icon-btn" aria-label="Delete playlist" onClick={() => setAsking("delete")}>
+            <TrashIcon />
+          </button>
+        )}
+      </PlayRow>
+      <div className="chips">
+        {mine && (
+          <>
+            <button type="button" className={`chip ${editing ? "on" : ""}`} aria-pressed={editing} onClick={() => setEditing(!editing)}>
+              {editing ? "Done" : "Edit songs"}
+            </button>
+            <button type="button" className="chip" onClick={() => setAsking("rename")}>
+              Name and description
+            </button>
+            <button type="button" className="chip" onClick={() => copy(`${list.name} copy`)}>
+              Duplicate
+            </button>
+          </>
+        )}
+        {!editing && tracks.length > 5 && (
+          <>
+            <select className="chip" aria-label="Sort songs" value={order} onChange={(e) => setOrder(e.target.value as Order)}>
+              <option value="own">Playlist order</option>
+              <option value="title">Title</option>
+              <option value="artist">Artist</option>
+              <option value="plays">Most played</option>
+            </select>
+            <input className="chip find" type="search" placeholder="Find in playlist" aria-label="Find in playlist" value={q} onChange={(e) => setQ(e.target.value)} />
+          </>
+        )}
+      </div>
+      {mine && <ImportProgress list={mine} />}
+      {!tracks.length && !mine?.wanted && <p className="empty">Nothing here yet. Open the menu on any song and choose “Add to playlist”.</p>}
+      {editing && mine ? (
+        <SortableRows tracks={tracks} from={list.name} onChange={(t) => editPlaylist(mine.id, { trackIds: t.map((x) => x.id) })} />
+      ) : (
+        <div className="list">
+          {shown.map((t, i) => (
+            <TrackRow key={t.id} track={t} list={shown} from={list.name} index={i + 1} />
+          ))}
+        </div>
+      )}
+      {mine && <ImportMissing list={mine} />}
+      {asking === "rename" && mine && (
+        <Dialog title="Name and description" onClose={() => setAsking(null)}>
+          <textarea
+            className="field"
+            rows={2}
+            maxLength={300}
+            placeholder="Description"
+            aria-label="Description"
+            defaultValue={mine.about}
+            onChange={(e) => editPlaylist(mine.id, { about: e.target.value })}
+          />
+          <NameForm
+            value={mine.name}
+            action="Save"
+            onDone={(name) => {
+              editPlaylist(mine.id, { name: name.trim() });
+              setAsking(null);
+            }}
+          />
+        </Dialog>
+      )}
+      {asking === "delete" && mine && (
+        <Dialog title={`Delete ${mine.name}?`} onClose={() => setAsking(null)}>
+          <p>The songs stay in WUBZ. Only the playlist goes.</p>
+          <div className="play-row">
+            <button
+              type="button"
+              className="pill primary"
+              onClick={() => {
+                deletePlaylist(mine.id);
+                go("/library");
+              }}
+            >
+              Delete playlist
+            </button>
+            <button type="button" className="pill" onClick={() => setAsking(null)}>
+              Keep it
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+// ---------- one artist ----------
+
+export const ArtistScreen = memo(function ArtistScreen({ artist, likes }: { artist: ArtistInfo; likes: string[] }) {
   const a = useActions();
-  const from = artist.name;
+  const tracks = useMemo(() => [...artist.tracks].sort((x, y) => (y.views ?? 0) - (x.views ?? 0)), [artist]);
+  const similar = useMemo(() => {
+    // Artists whose songs a radio from this artist would play.
+    const found = new Set(radio(tracks[0], 60).map((t) => t.artist));
+    return ARTISTS.filter((ar) => ar !== artist && found.has(ar.name)).slice(0, 14);
+  }, [artist, tracks]);
+  const unliked = tracks.filter((t) => !likes.includes(t.id));
   return (
     <div className="screen artist-page">
       <div className="artist-hero">
+        <Back to="/" />
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={thumb(artist.tracks[0], "hq")} alt="" />
-        <div className="artist-hero-fade" />
-        <button
-          type="button"
-          className="icon-btn back"
-          aria-label="Back"
-          onClick={onBack}
-        >
-          <BackIcon />
-        </button>
+        <img src={thumb(tracks[0])} alt="" />
         <div className="artist-hero-text">
           <h1>{artist.name}</h1>
-          <span>
-            {artist.tracks.length} songs ·{" "}
-            {LANGS.find((l) => l.id === artist.lang)?.native}
-          </span>
+          <span>{tracks.length} songs</span>
         </div>
       </div>
-      <div className="play-row">
-        <button
-          type="button"
-          className="pill primary"
-          onClick={() => a.play(artist.tracks, artist.tracks[0], from)}
-        >
-          <PlayIcon size={20} /> Play
+      <PlayRow tracks={tracks} from={artist.name}>
+        <button type="button" className="pill" onClick={() => a.radio(tracks[0])}>
+          <RadioIcon /> Radio
         </button>
         <button
           type="button"
-          className="pill"
+          className="icon-btn"
+          aria-label="Like all songs"
+          disabled={!unliked.length}
           onClick={() => {
-            const mix = seeded(artist.tracks, Date.now() % 100000);
-            a.play(mix, mix[0], from);
+            unliked.forEach((t) => toggleLike(t.id));
+            toast(`Liked ${unliked.length} songs`);
           }}
         >
-          <ShuffleIcon size={18} /> Shuffle
+          <HeartIcon filled={!unliked.length} />
         </button>
-      </div>
+      </PlayRow>
       <div className="list">
-        {artist.tracks.map((t, i) => (
-          <TrackRow
-            key={t.id}
-            track={t}
-            list={artist.tracks}
-            from={from}
-            index={i + 1}
-          />
+        {tracks.map((t, i) => (
+          <TrackRow key={t.id} track={t} list={tracks} from={artist.name} index={i + 1} />
         ))}
       </div>
+      {similar.length > 0 && <ArtistStrip artists={similar} title="Similar artists" />}
     </div>
   );
 });

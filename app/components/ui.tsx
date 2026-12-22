@@ -1,16 +1,18 @@
 "use client";
 
-import { createContext, memo, useContext, useEffect, useState } from "react";
+import { createContext, memo, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { LANG_SHORT, thumb, type Track } from "../lib/catalog";
-import { HeartIcon, MoreIcon, PlayIcon, PlayNextIcon, PlusIcon } from "./icons";
+import { formatTime, hasArtist, thumb, type Track } from "../lib/catalog";
+import { addToPlaylist, createPlaylist, userStore } from "../lib/userdata";
+import { CloseIcon, GripIcon, HeartIcon, MoreIcon, PlayIcon, PlayNextIcon, PlusIcon, QueueIcon, RadioIcon, ShareIcon, ShuffleIcon } from "./icons";
 
 export type Actions = {
   play: (list: Track[], t: Track, from: string) => void;
   playNext: (t: Track) => void;
   enqueue: (t: Track) => void;
-  loadDeck: (t: Track, d: 0 | 1) => void;
   like: (id: string) => void;
+  /** Plays this song, then songs like it. */
+  radio: (t: Track) => void;
   openArtist: (name: string) => void;
   openPlaylist: (id: string) => void;
 };
@@ -35,88 +37,6 @@ export function Art({ track, big = false, className = "" }: { track: Track; big?
   );
 }
 
-/**
- * Full-bleed colour taken from the cover. A new colour fades in over the old
- * one, so only opacity animates.
- */
-export function Flood({ h, s }: { h: number; s: number }) {
-  const [cur, setCur] = useState({ h, s });
-  const [prev, setPrev] = useState<{ h: number; s: number } | null>(null);
-  if (cur.h !== h || cur.s !== s) {
-    setPrev(cur);
-    setCur({ h, s });
-  }
-  const tint = (c: { h: number; s: number }) => ({ "--h": c.h, "--s": `${c.s}%` }) as React.CSSProperties;
-  return (
-    <div className="flood" aria-hidden="true">
-      {prev && <i style={tint(prev)} />}
-      <i key={`${cur.h}-${cur.s}`} className="in" style={tint(cur)} />
-    </div>
-  );
-}
-
-/** A cover as a record sleeve; the record slides out while the song plays. */
-function Sleeve({ track }: { track: Track }) {
-  return (
-    <span className="sleeve">
-      <span className="disc">
-        <span className="disc-spin">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={thumb(track)} alt="" draggable={false} />
-        </span>
-      </span>
-      <Art track={track} big />
-    </span>
-  );
-}
-
-/**
- * Cover art that animates song changes: the old cover slides out while the
- * new one slides in (direction follows next / previous).
- */
-export function SwapArt({
-  track,
-  big = false,
-  className = "",
-  stackClass = "",
-  dir = 1,
-  record = false,
-}: {
-  track: Track;
-  big?: boolean;
-  className?: string;
-  stackClass?: string;
-  dir?: 1 | -1;
-  /** Show the cover as a sleeve with a record in it. */
-  record?: boolean;
-}) {
-  const [cur, setCur] = useState(track);
-  const [out, setOut] = useState<{ t: Track; dir: 1 | -1 } | null>(null);
-  const [inDir, setInDir] = useState<1 | -1>(dir);
-  if (track.id !== cur.id) {
-    setOut({ t: cur, dir });
-    setInDir(dir);
-    setCur(track);
-  }
-  useEffect(() => {
-    if (!out) return;
-    const id = window.setTimeout(() => setOut(null), 650);
-    return () => window.clearTimeout(id);
-  }, [out]);
-  return (
-    <span className={`swap-stack ${stackClass}`}>
-      {out && (
-        <span className="swap-out" key={`o-${out.t.id}`} style={{ "--dir": out.dir } as React.CSSProperties}>
-          {record ? <Sleeve track={out.t} /> : <Art track={out.t} big={big} />}
-        </span>
-      )}
-      <span className={`swap-in ${out ? "go" : ""} ${className}`} key={cur.id} style={{ "--dir": inDir } as React.CSSProperties}>
-        {record ? <Sleeve track={track} /> : <Art track={track} big={big} />}
-      </span>
-    </span>
-  );
-}
-
 function EqBars() {
   return (
     <span className="eq" aria-label="Now playing">
@@ -127,51 +47,163 @@ function EqBars() {
   );
 }
 
+/** A small window over the app. Escape or a click outside closes it. */
+export function Dialog({ title, onClose, children }: { title?: string; onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    d?.showModal();
+    return () => d?.close();
+  }, []);
+  return createPortal(
+    <dialog
+      ref={ref}
+      className="menu glass"
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="menu-body">
+        {title && <h2>{title}</h2>}
+        {children}
+      </div>
+    </dialog>,
+    document.body,
+  );
+}
+
+/** A short message at the bottom of the screen. */
+export function toast(text: string) {
+  window.dispatchEvent(new CustomEvent("wubz-toast", { detail: text }));
+}
+export function Toasts() {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    let timer = 0;
+    const show = (e: Event) => {
+      setText((e as CustomEvent<string>).detail);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setText(""), 2600);
+    };
+    window.addEventListener("wubz-toast", show);
+    return () => {
+      window.removeEventListener("wubz-toast", show);
+      window.clearTimeout(timer);
+    };
+  }, []);
+  return (
+    <div className="toast" role="status" data-on={!!text}>
+      {text}
+    </div>
+  );
+}
+
+export async function share(title: string, url: string) {
+  try {
+    if (navigator.share && matchMedia("(pointer: coarse)").matches) await navigator.share({ title, url });
+    else {
+      await navigator.clipboard.writeText(url);
+      toast("Link copied");
+    }
+  } catch {}
+}
+
+/** Asks for a name, for a new playlist or a rename. */
+export function NameForm({ value = "", action, onDone }: { value?: string; action: string; onDone: (name: string) => void }) {
+  const [name, setName] = useState(value);
+  return (
+    <form
+      className="name-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim()) onDone(name);
+      }}
+    >
+      <input className="field" autoFocus maxLength={80} placeholder="Playlist name" aria-label="Playlist name" value={name} onChange={(e) => setName(e.target.value)} />
+      <button type="submit" className="pill primary" disabled={!name.trim()}>
+        {action}
+      </button>
+    </form>
+  );
+}
+
+export function AddToPlaylist({ tracks, onClose }: { tracks: Track[]; onClose: () => void }) {
+  const { playlists } = useSyncExternalStore(userStore.subscribe, userStore.get, userStore.server);
+  const ids = tracks.map((t) => t.id);
+  return (
+    <Dialog title="Add to playlist" onClose={onClose}>
+      <NameForm
+        action="Create"
+        onDone={(name) => {
+          toast(`Added to ${createPlaylist(name, ids).name}`);
+          onClose();
+        }}
+      />
+      {playlists.map((p) => (
+        <button
+          key={p.id}
+          type="button"
+          onClick={() => {
+            toast(addToPlaylist(p.id, ids) ? `Added to ${p.name}` : `Already in ${p.name}`);
+            onClose();
+          }}
+        >
+          <PlusIcon size={20} /> <span className="grow">{p.name}</span> <small>{p.trackIds.length}</small>
+        </button>
+      ))}
+    </Dialog>
+  );
+}
+
 function TrackMenu({ track, onClose }: { track: Track; onClose: () => void }) {
   const a = useActions();
   const liked = useContext(LikesCtx).has(track.id);
-  const run = (fn: () => void) => () => {
+  const [adding, setAdding] = useState(false);
+  if (adding) return <AddToPlaylist tracks={[track]} onClose={onClose} />;
+  const run = (fn: () => void, say?: string) => () => {
     fn();
+    if (say) toast(say);
     onClose();
   };
-  // Render at the app root: list rows use content-visibility, which would
-  // otherwise trap (clip) a fixed-position popup inside the row. The .shell
-  // element carries the theme variables, so portal into it.
-  const host = typeof document !== "undefined" ? document.querySelector(".shell") : null;
-  if (!host) return null;
-  return createPortal(
-    <>
-      <div className="menu-scrim" onClick={onClose} />
-      <div className="menu" role="menu">
-        <div className="menu-head">
-          <Art track={track} />
-          <div>
-            <b>{track.title}</b>
-            <small>{track.artist}</small>
-          </div>
+  return (
+    <Dialog onClose={onClose}>
+      <div className="menu-head">
+        <Art track={track} />
+        <div>
+          <b>{track.title}</b>
+          <small>{track.artist}</small>
         </div>
-        <button type="button" role="menuitem" onClick={run(() => a.playNext(track))}>
-          <PlayNextIcon /> Play next
-        </button>
-        <button type="button" role="menuitem" onClick={run(() => a.enqueue(track))}>
-          <PlusIcon size={20} /> Add to queue
-        </button>
-        <button type="button" role="menuitem" onClick={run(() => a.like(track.id))}>
-          <HeartIcon size={20} filled={liked} /> {liked ? "Remove from liked" : "Like"}
-        </button>
-        <button type="button" role="menuitem" onClick={run(() => a.openArtist(track.artist))}>
+      </div>
+      <button type="button" onClick={run(() => a.playNext(track), "Plays next")}>
+        <PlayNextIcon /> Play next
+      </button>
+      <button type="button" onClick={run(() => a.enqueue(track), "Added to queue")}>
+        <PlusIcon size={20} /> Add to queue
+      </button>
+      <button type="button" onClick={() => setAdding(true)}>
+        <QueueIcon size={20} /> Add to playlist
+      </button>
+      <button type="button" onClick={run(() => a.radio(track))}>
+        <RadioIcon /> Start song radio
+      </button>
+      <button type="button" onClick={run(() => a.like(track.id))}>
+        <HeartIcon size={20} filled={liked} /> {liked ? "Remove from liked" : "Like"}
+      </button>
+      {hasArtist(track.artist) && (
+        <button type="button" onClick={run(() => a.openArtist(track.artist))}>
           <span className="menu-ic">♪</span> Go to artist
         </button>
-        <div className="menu-sep" />
-        <button type="button" role="menuitem" onClick={run(() => a.loadDeck(track, 0))}>
-          <span className="deck-dot a">A</span> Load on deck A
-        </button>
-        <button type="button" role="menuitem" onClick={run(() => a.loadDeck(track, 1))}>
-          <span className="deck-dot b">B</span> Load on deck B
-        </button>
-      </div>
-    </>,
-    host
+      )}
+      <button type="button" onClick={run(() => void share(track.title, `https://youtu.be/${track.videoIds[0]}`))}>
+        <ShareIcon /> Share
+      </button>
+    </Dialog>
   );
 }
 
@@ -201,11 +233,12 @@ export const TrackRow = memo(function TrackRow({ track, list, from, index, extra
           <span className="row-title">{track.title}</span>
           <span className="row-sub">
             {liked && <HeartIcon size={12} filled />}
-            <span className={`lang ${track.lang}`}>{LANG_SHORT[track.lang]}</span>
+            {track.id.startsWith("yt-") && <span className="badge">YouTube</span>}
             {track.artist}
           </span>
         </span>
       </button>
+      {!!track.duration && <small className="row-time">{formatTime(track.duration)}</small>}
       {extra}
       <span className="menu-anchor">
         <button type="button" className="icon-btn" aria-label="More options" onClick={() => setMenu(true)}>
@@ -239,14 +272,113 @@ export const TrackCard = memo(function TrackCard({ track, list, from }: { track:
   );
 });
 
-export function SectionHead({ title, sub, action }: { title: string; sub?: string; action?: React.ReactNode }) {
+export function SectionHead({ title, children }: { title: string; children?: React.ReactNode }) {
   return (
     <div className="section-head">
-      <div>
-        {sub && <div className="section-sub">{sub}</div>}
-        <h2>{title}</h2>
-      </div>
-      {action}
+      <h2>{title}</h2>
+      {children}
+    </div>
+  );
+}
+
+/** Same order for the same seed, so the server and browser agree. */
+export function seeded(list: Track[], seed: number) {
+  const out = [...list];
+  let s = seed;
+  for (let i = out.length - 1; i > 0; i--) {
+    s = (Math.imul(s ^ (s >>> 15), 2246822507) + 0x9e3779b9) >>> 0;
+    const j = s % (i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+export const shuffled = (list: Track[]) => seeded(list, Date.now() % 100000);
+
+/** Play and Shuffle buttons for a list. */
+export function PlayRow({ tracks, from, children }: { tracks: Track[]; from: string; children?: React.ReactNode }) {
+  const a = useActions();
+  return (
+    <div className="play-row">
+      <button type="button" className="pill primary" disabled={!tracks.length} onClick={() => a.play(tracks, tracks[0], from)}>
+        <PlayIcon size={20} /> Play
+      </button>
+      <button
+        type="button"
+        className="pill"
+        disabled={!tracks.length}
+        onClick={() => {
+          const mix = shuffled(tracks);
+          a.play(mix, mix[0], from);
+        }}
+      >
+        <ShuffleIcon size={18} /> Shuffle
+      </button>
+      {children}
+    </div>
+  );
+}
+
+const ROW = 64;
+
+/** Songs you can drag into a new order, or move with the arrow keys on the handle. */
+export function SortableRows({ tracks, from, onChange }: { tracks: Track[]; from: string; onChange: (t: Track[]) => void }) {
+  const [drag, setDrag] = useState<{ from: number; y: number; dy: number } | null>(null);
+  const to = drag && Math.min(tracks.length - 1, Math.max(0, drag.from + Math.round(drag.dy / ROW)));
+  const move = (i: number, j: number) => {
+    if (i === j || j < 0 || j >= tracks.length) return;
+    const next = [...tracks];
+    next.splice(j, 0, ...next.splice(i, 1));
+    onChange(next);
+  };
+  return (
+    <div className="list sortable">
+      {tracks.map((t, i) => {
+        let y = 0;
+        if (drag && to != null) {
+          if (i === drag.from) y = drag.dy;
+          else if (i > drag.from && i <= to) y = -ROW;
+          else if (i < drag.from && i >= to) y = ROW;
+        }
+        return (
+          <div key={t.id} className={drag?.from === i ? "held" : ""} style={y ? { transform: `translateY(${y}px)` } : undefined}>
+            <TrackRow
+              track={t}
+              list={tracks}
+              from={from}
+              extra={
+                <>
+                  <button type="button" className="icon-btn" aria-label={`Remove ${t.title}`} onClick={() => onChange(tracks.filter((x) => x !== t))}>
+                    <CloseIcon size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn grip"
+                    aria-label={`Move ${t.title}. Use the up and down arrow keys.`}
+                    onKeyDown={(e) => {
+                      const by = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+                      if (!by) return;
+                      e.preventDefault();
+                      move(i, i + by);
+                    }}
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      setDrag({ from: i, y: e.clientY, dy: 0 });
+                    }}
+                    onPointerMove={(e) => drag && setDrag({ ...drag, dy: e.clientY - drag.y })}
+                    onPointerUp={() => {
+                      if (drag && to != null) move(drag.from, to);
+                      setDrag(null);
+                    }}
+                    onPointerCancel={() => setDrag(null)}
+                  >
+                    <GripIcon />
+                  </button>
+                </>
+              }
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -1,0 +1,299 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { getEngine, useEngine } from "../lib/engine";
+import { go } from "../lib/nav";
+import { backup, clearHistory, clearSearches, restore, setSettings, type Settings, type UserData } from "../lib/userdata";
+import { Dialog, toast } from "./ui";
+
+function Row({ title, note, children }: { title: string; note?: string; children?: React.ReactNode }) {
+  return (
+    <div className="set-row">
+      <div>
+        <b>{title}</b>
+        {note && <small>{note}</small>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Switch({ title, note, on, onChange }: { title: string; note?: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="set-row">
+      <div>
+        <b>{title}</b>
+        {note && <small>{note}</small>}
+      </div>
+      <input type="checkbox" role="switch" className="switch" checked={on} onChange={(e) => onChange(e.target.checked)} />
+    </label>
+  );
+}
+
+function Choice<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <div className="segments" role="group" aria-label={label}>
+      {options.map(([id, text]) => (
+        <button key={id} type="button" className={value === id ? "on" : ""} aria-pressed={value === id} onClick={() => onChange(id)}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function SleepChoice() {
+  const { sleepAt } = useEngine();
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const first = window.setTimeout(tick);
+    const timer = window.setInterval(tick, 15_000);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(timer);
+    };
+  }, [sleepAt]);
+  const left = sleepAt && now ? Math.max(1, Math.ceil((sleepAt - now) / 60_000)) : null;
+  return (
+    <Row title="Sleep timer" note={left ? `Music stops in ${left} min` : "Stops the music by itself"}>
+      <div className="segments" role="group" aria-label="Sleep timer">
+        <button type="button" className={sleepAt ? "" : "on"} aria-pressed={!sleepAt} onClick={() => getEngine().setSleep(null)}>
+          Off
+        </button>
+        {[15, 30, 60].map((m) => (
+          <button key={m} type="button" onClick={() => getEngine().setSleep(m)}>
+            {m} min
+          </button>
+        ))}
+      </div>
+    </Row>
+  );
+}
+
+const SPEEDS: [number, string][] = [
+  [0.75, "0.75×"],
+  [1, "1×"],
+  [1.25, "1.25×"],
+  [1.5, "1.5×"],
+];
+export function SpeedChoice({ value }: { value: number }) {
+  return (
+    <Row title="Speed">
+      <Choice label="Speed" value={value} options={SPEEDS} onChange={(speed) => setSettings({ speed })} />
+    </Row>
+  );
+}
+
+const KEYS: [string, string][] = [
+  ["Space", "Play or pause"],
+  ["N / P", "Next / previous song"],
+  ["← / →", "Back / forward 10 seconds"],
+  ["↑ / ↓", "Volume"],
+  ["L", "Like this song"],
+  ["Q", "Queue"],
+  ["F", "Full-screen player"],
+  ["/", "Search"],
+];
+
+const ACCENTS: [Settings["accent"], string][] = [
+  ["lime", "Lime"],
+  ["violet", "Violet"],
+  ["sky", "Sky"],
+  ["mono", "Plain"],
+];
+
+export default function SettingsScreen({ user }: { user: UserData }) {
+  const s = user.settings;
+  const [clearing, setClearing] = useState(false);
+
+  const save = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([backup()], { type: "application/json" }));
+    a.download = "wubz-backup.json";
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  return (
+    <div className="screen settings">
+      <h1>Settings</h1>
+
+      <section>
+        <h2>You</h2>
+        <Row title="Name" note="Used in the greeting. Stays on this device.">
+          <input className="field" aria-label="Your name" maxLength={30} value={s.name} onChange={(e) => setSettings({ name: e.target.value })} />
+        </Row>
+      </section>
+
+      <section>
+        <h2>Android app</h2>
+        <Row title="Get WUBZ for Android" note="Keeps playing with the screen off. Version 0.3.0, 13 MB, for Android 8 or newer. When your phone asks, allow installs from your browser.">
+          <a className="pill primary" href="/wubz.apk" download="WUBZ.apk">
+            Download
+          </a>
+        </Row>
+      </section>
+
+      <section>
+        <h2>Playback</h2>
+        <Row title="Crossfade" note="Blends the end of a song into the next">
+          <Choice
+            label="Crossfade"
+            value={s.crossfade}
+            options={[
+              [0, "Off"],
+              [4, "4 s"],
+              [8, "8 s"],
+              [12, "12 s"],
+            ]}
+            onChange={(crossfade) => setSettings({ crossfade })}
+          />
+        </Row>
+        <Switch title="Autoplay" note="Keeps going with similar songs when a list ends" on={s.autoplay} onChange={(autoplay) => setSettings({ autoplay })} />
+        <SpeedChoice value={s.speed} />
+        <SleepChoice />
+      </section>
+
+      <section>
+        <h2>Sound</h2>
+        <Row title="Volume" note="Phones use their own volume buttons">
+          <input
+            type="range"
+            className="slider"
+            min={0}
+            max={100}
+            value={Math.round(s.volume * 100)}
+            style={{ "--pct": `${s.volume * 100}%` } as React.CSSProperties}
+            aria-label="Volume"
+            onChange={(e) => setSettings({ volume: +e.target.value / 100 })}
+          />
+        </Row>
+        <Row title="Equalizer and sound quality" note="Not available on the website. YouTube’s player chooses the quality and doesn’t let other apps change its sound." />
+      </section>
+
+      <section>
+        <h2>Look</h2>
+        <Row title="Theme">
+          <Choice
+            label="Theme"
+            value={s.theme}
+            options={[
+              ["midnight", "Midnight"],
+              ["black", "Black"],
+              ["white", "White"],
+              ["auto", "Auto"],
+            ]}
+            onChange={(theme) => setSettings({ theme })}
+          />
+        </Row>
+        <Row title="Accent color">
+          <div className="swatches" role="group" aria-label="Accent color">
+            {ACCENTS.map(([id, label]) => (
+              <button key={id} type="button" className={`swatch ${id}`} aria-label={label} title={label} aria-pressed={s.accent === id} onClick={() => setSettings({ accent: id })} />
+            ))}
+          </div>
+        </Row>
+        <Switch title="Compact lists" note="Fits more songs on the screen" on={s.compact} onChange={(compact) => setSettings({ compact })} />
+        <Switch title="Animations" on={s.motion} onChange={(motion) => setSettings({ motion })} />
+      </section>
+
+      <section>
+        <h2>Connected services</h2>
+        <Row title="YouTube" note="Plays songs and finds more of them" />
+        <Row title="Spotify" note="Paste a public playlist link and it becomes your own playlist">
+          <button type="button" className="chip" onClick={() => go("/import/spotify")}>
+            Import
+          </button>
+        </Row>
+      </section>
+
+      <section>
+        <h2>Privacy and data</h2>
+        <Switch title="Keep listening history" note="Used for Continue listening and Made for you" on={s.history} onChange={(history) => setSettings({ history })} />
+        <Row title="Clear history" note={`${user.history.length} plays saved on this device`}>
+          <button type="button" className="chip" disabled={!user.history.length && !user.searches.length} onClick={() => setClearing(true)}>
+            Clear
+          </button>
+        </Row>
+        <Row title="Backup" note="Moves your playlists, likes and settings to another browser">
+          <div className="chips">
+            <button type="button" className="chip" onClick={save}>
+              Save file
+            </button>
+            <label className="chip">
+              Restore
+              <input
+                type="file"
+                className="sr-only"
+                accept="application/json,.json"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!f) return;
+                  try {
+                    restore(await f.text());
+                    toast("Backup restored");
+                  } catch {
+                    toast("That isn’t a WUBZ backup");
+                  }
+                }}
+              />
+            </label>
+          </div>
+        </Row>
+      </section>
+
+      <section>
+        <h2>Keyboard</h2>
+        <Switch title="Keyboard shortcuts" on={s.shortcuts} onChange={(shortcuts) => setSettings({ shortcuts })} />
+        {s.shortcuts && (
+          <dl className="keys">
+            {KEYS.map(([k, what]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd>{what}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </section>
+
+      <section>
+        <h2>About</h2>
+        <Row title="WUBZ" note="Music. Unlimited. Made by Anushrut Ghimire. Songs play through YouTube’s player, and lyrics come from LRCLIB.">
+          <a className="chip" href="https://github.com/Anushrutghi/Nsangeet" target="_blank" rel="noreferrer">
+            Source code
+          </a>
+        </Row>
+        <Row title="Your data" note="WUBZ has no accounts and no tracking of its own. YouTube’s player follows Google’s privacy policy.">
+          <a className="chip" href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">
+            Google’s policy
+          </a>
+        </Row>
+      </section>
+
+      {clearing && (
+        <Dialog title="Clear your history?" onClose={() => setClearing(false)}>
+          <p>This removes played songs and recent searches from this device. Likes and playlists stay.</p>
+          <div className="play-row">
+            <button
+              type="button"
+              className="pill primary"
+              onClick={() => {
+                clearHistory();
+                clearSearches();
+                setClearing(false);
+              }}
+            >
+              Clear history
+            </button>
+            <button type="button" className="pill" onClick={() => setClearing(false)}>
+              Keep it
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </div>
+  );
+}

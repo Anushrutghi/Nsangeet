@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from "react";
-// DJ engine: two YouTube "decks", an equal-power crossfader, AutoMix,
-// queue and resume. Lives outside React so playback logic never depends
+// Player engine: two YouTube "decks" so one song can fade into the next,
+// plus queue and resume. Lives outside React so playback logic never depends
 // on render timing; components subscribe via useSyncExternalStore.
 
-import { CATALOG, TRACK_BY_ID, type Lang, type Track } from "./catalog";
+import { CATALOG, HITS, TRACK_BY_ID, type Track } from "./catalog";
 import { remixSegment } from "./lyrics";
+import { radio } from "./similar";
 import { fx, unlockAudio } from "./sfx";
+import { userStore } from "./userdata";
 import { YT_STATE, loadYouTubeApi, type YTPlayer } from "./youtube";
 
 export type Side = 0 | 1;
@@ -18,8 +20,9 @@ export type DeckState = {
   duration: number;
   rate: number;
   volume: number;
-  cues: (number | null)[];
 };
+
+export type Repeat = "off" | "all" | "one";
 
 export type EngineState = {
   ready: boolean;
@@ -27,13 +30,18 @@ export type EngineState = {
   decks: [DeckState, DeckState];
   xf: number; // 0 = full A, 1 = full B
   master: number;
-  automix: boolean;
   mixLen: number; // seconds
   shuffle: boolean;
   mixing: boolean;
   queue: Track[];
   needsGesture: boolean; // autoplay blocked — waiting for a tap
-  repeat: "off" | "one";
+  repeat: Repeat;
+  /** Same speed for every song: 0.5 to 2. */
+  speed: number;
+  /** Keep playing similar songs when a list ends. */
+  autoplay: boolean;
+  /** When the sleep timer stops the music (Date.now() clock). */
+  sleepAt: number | null;
   remix: RemixState;
 };
 
@@ -41,7 +49,7 @@ export type RemixState = {
   on: boolean;
   /** Seconds of each song to play, starting at its chorus. */
   segLen: number;
-  /** Air horns / risers / booms on transitions. */
+  /** A riser and a boom on every drop. */
   fx: boolean;
   /** Per deck: video time where its remix segment ends. */
   ends: [number | null, number | null];
@@ -59,7 +67,6 @@ const emptyDeck = (): DeckState => ({
   duration: 0,
   rate: 1,
   volume: 1,
-  cues: [null, null, null, null],
 });
 
 const SAVE_KEY = "nsangeet-dj-v2";
@@ -71,12 +78,11 @@ type Saved = {
   b?: { id: string; t: number };
   live?: Side;
   xf?: number;
-  master?: number;
-  automix?: boolean;
-  mixLen?: number;
   shuffle?: boolean;
+  repeat?: Repeat;
+  /** The list being played. */
+  context?: string[];
   queue?: string[];
-  lang?: Lang | "all";
   savedAt?: number;
 };
 
@@ -87,13 +93,15 @@ export class DJEngine {
     decks: [emptyDeck(), emptyDeck()],
     xf: 0,
     master: 1,
-    automix: true,
     mixLen: 8,
     shuffle: false,
     mixing: false,
     queue: [],
     needsGesture: false,
     repeat: "off",
+    speed: 1,
+    autoplay: true,
+    sleepAt: null,
     remix: { on: false, segLen: 45, fx: true, ends: [null, null], flash: 0, count: 0, source: "" },
   };
   private listeners = new Set<() => void>();
@@ -113,7 +121,6 @@ export class DJEngine {
   private started = false;
   private created = [false, false];
   private pending: ({ track: Track; play: boolean; at: number } | null)[] = [null, null];
-  savedLang: Lang | "all" = "all";
 
   // ---------- store plumbing ----------
   subscribe = (fn: () => void) => {
@@ -179,6 +186,7 @@ export class DJEngine {
   start(hosts: [HTMLElement, HTMLElement]) {
     if (this.started) return;
     this.started = true;
+    userStore.get(); // makes saved songs from outside the catalog known
     this.restore();
     this.connect(hosts, 0);
     this.ticker = window.setInterval(() => this.tick(), 250);
@@ -321,11 +329,25 @@ export class DJEngine {
   }
 
   // ---------- deck operations ----------
+  /** Where each deck's song was asked to start, until it has. */
+  private startAt = [0, 0];
+
+  /** A slow start can lose the start position: put it back. */
+  private holdStart(d: Side) {
+    const at = this.startAt[d];
+    this.startAt[d] = 0;
+    try {
+      const p = this.players[d];
+      if (p && at > 0 && p.getCurrentTime() < at - 3) p.seekTo(at, true);
+    } catch {}
+  }
+
   private startVideo(d: Side, videoId: string, play: boolean, at = 0) {
     const p = this.players[d];
     this.intent[d] = play;
     if (!p) return;
     this.preload[d] = !play;
+    this.startAt[d] = at;
     try {
       if (!play) p.mute();
       else p.unMute();
@@ -348,7 +370,6 @@ export class DJEngine {
       track,
       time: opts.at ?? 0,
       duration: track.duration ?? 0,
-      cues: [null, null, null, null],
       playing: false,
       buffering: true,
     });
@@ -402,17 +423,6 @@ export class DJEngine {
     return this.intent[0] || this.intent[1];
   }
 
-  /** Stop everything: another player is taking over. */
-  halt() {
-    this.stopRemix();
-    if (this.mix) this.finishMix(false);
-    for (const d of [0, 1] as Side[]) {
-      if (this.pending[d]) this.pending[d]!.play = false;
-      this.pause(d);
-    }
-    this.set({ needsGesture: false });
-  }
-
   toggle(d: Side) {
     if (this.state.decks[d].playing) this.pause(d);
     else this.play(d);
@@ -425,81 +435,51 @@ export class DJEngine {
     this.patchDeck(d, { time: t });
   }
 
-  cue(d: Side, i: number, clear: boolean) {
-    const deck = this.state.decks[d];
-    if (!deck.track) return;
-    const cues = [...deck.cues];
-    if (clear) cues[i] = null;
-    else if (cues[i] == null) cues[i] = Math.round(deck.time * 100) / 100;
-    else {
-      this.seek(d, cues[i]!);
-      if (!deck.playing) this.play(d);
-      return;
-    }
-    this.patchDeck(d, { cues });
-  }
-
-  rate(d: Side, dir: -1 | 0 | 1) {
-    const p = this.players[d];
-    let rates = [0.75, 0.9, 1, 1.1, 1.25];
-    try {
-      const avail = p?.getAvailablePlaybackRates();
-      if (avail && avail.length > 1) rates = avail.filter((r) => r >= 0.5 && r <= 1.5);
-    } catch {}
-    const cur = this.state.decks[d].rate;
-    let next = 1;
-    if (dir !== 0) {
-      const sorted = [...rates].sort((a, b) => a - b);
-      next =
-        dir > 0
-          ? (sorted.find((r) => r > cur + 0.001) ?? cur)
-          : ([...sorted].reverse().find((r) => r < cur - 0.001) ?? cur);
-    }
-    try {
-      p?.setPlaybackRate(next);
-    } catch {}
-    this.patchDeck(d, { rate: next });
-  }
-
-  volume(d: Side, v: number) {
-    this.patchDeck(d, { volume: v });
-    this.applyVolumes();
-  }
-
   setXf(x: number) {
     this.set({ xf: Math.min(1, Math.max(0, x)) });
     this.applyVolumes();
   }
 
-  /** Manual crossfader move cancels an automatic mix. */
-  userXf(x: number) {
-    if (this.mix) this.finishMix(false);
-    this.setXf(x);
-  }
-
-  setMaster(v: number) {
-    this.set({ master: v });
-    this.applyVolumes();
-  }
-
-  setAutomix(on: boolean) {
-    this.set({ automix: on });
-  }
-  setMixLen(s: number) {
-    this.set({ mixLen: s });
-  }
   setShuffle(on: boolean) {
     this.set({ shuffle: on });
-  }
-  setSavedLang(l: Lang | "all") {
-    this.savedLang = l;
   }
   setContext(list: Track[]) {
     this.context = list.length ? list : CATALOG;
   }
 
-  setRepeat(r: "off" | "one") {
+  setRepeat(r: Repeat) {
     this.set({ repeat: r });
+  }
+  setCrossfade(seconds: number) {
+    this.set({ mixLen: seconds });
+  }
+  setAutoplay(on: boolean) {
+    this.set({ autoplay: on });
+  }
+  setVolume(v: number) {
+    this.set({ master: Math.min(1, Math.max(0, v)) });
+    this.applyVolumes();
+  }
+  setSpeed(rate: number) {
+    this.set({ speed: rate });
+    for (const d of [0, 1] as Side[]) {
+      this.patchDeck(d, { rate });
+      try {
+        this.players[d]?.setPlaybackRate(rate);
+      } catch {}
+    }
+  }
+  setSleep(minutes: number | null) {
+    this.set({ sleepAt: minutes ? Date.now() + minutes * 60_000 : null });
+  }
+  /** A new order for the queue. */
+  setQueue(queue: Track[]) {
+    this.set({ queue });
+  }
+  /** Pauses everything. */
+  halt() {
+    if (this.mix) this.finishMix(false);
+    for (const d of [0, 1] as Side[]) this.pause(d);
   }
 
   /** Play a track from a list: the list becomes what AutoMix continues through. */
@@ -572,17 +552,17 @@ export class DJEngine {
   }
 
   /** Cue the next song's chorus on the idle deck, silently. */
-  private async prepareRemix() {
+  private async prepareRemix(deck?: Side, play = false) {
     if (this.remixPreparing || !this.remixList.length) return;
     this.remixPreparing = true;
     try {
-      const other: Side = this.live() === 0 ? 1 : 0;
+      const other: Side = deck ?? (this.live() === 0 ? 1 : 0);
       this.remixIdx = (this.remixIdx + 1) % this.remixList.length;
       const t = this.remixList[this.remixIdx];
       const { hook, end } = await remixSegment(t, this.state.remix.segLen);
       if (!this.state.remix.on) return;
       this.hooks[other] = hook;
-      this.load(other, t, { play: false, at: Math.max(0, hook - DROP_LEAD) });
+      this.load(other, t, { play, at: Math.max(0, hook - DROP_LEAD) });
       this.setRemixEnd(other, end);
     } finally {
       this.remixPreparing = false;
@@ -670,6 +650,7 @@ export class DJEngine {
     const o = this.state.decks[other];
     const up = this.state.queue[0];
     const t = o.track && !this.spent[other] && (!up || o.track.id === up.id) ? o.track : this.pickNext(this.state.decks[live].track);
+    if (!t) return this.halt();
     if (up && t.id === up.id) this.dequeue(up.id);
     this.playNow(t);
   }
@@ -702,7 +683,8 @@ export class DJEngine {
       const list = this.context;
       const cur = decks[live].track;
       const idx = cur ? list.findIndex((t) => t.id === cur.id) : -1;
-      for (let k = 1; k < list.length && out.length < n; k++) add(list[(idx + k) % list.length]);
+      const loops = this.state.repeat === "all" || idx < 0;
+      for (let k = 1; k < list.length && out.length < n && (loops || idx + k < list.length); k++) add(list[(idx + k) % list.length]);
     }
     return out.slice(0, n);
   }
@@ -719,19 +701,11 @@ export class DJEngine {
   dequeue(id: string) {
     this.set({ queue: this.state.queue.filter((q) => q.id !== id) });
   }
-  moveQueue(id: string, dir: -1 | 1) {
-    const q = [...this.state.queue];
-    const i = q.findIndex((t) => t.id === id);
-    const j = i + dir;
-    if (i < 0 || j < 0 || j >= q.length) return;
-    [q[i], q[j]] = [q[j], q[i]];
-    this.set({ queue: q });
-  }
   clearQueue() {
     this.set({ queue: [] });
   }
 
-  private pickNext(from: Track | null): Track {
+  private pickNext(from: Track | null): Track | null {
     const onDecks = new Set(this.state.decks.map((d) => d.track?.id));
     if (this.state.queue.length) {
       const [head, ...rest] = this.state.queue;
@@ -746,6 +720,12 @@ export class DJEngine {
       return pick[Math.floor(Math.random() * pick.length)];
     }
     const idx = from ? list.findIndex((t) => t.id === from.id) : -1;
+    // Going forward past the end of the list: more like it, or stop.
+    if (idx === list.length - 1 && from && this.state.repeat !== "all" && this.lastDir > 0) {
+      if (!this.state.autoplay) return null;
+      this.context = [from, ...radio(from)];
+      return this.context[1] ?? null;
+    }
     for (let k = 1; k <= list.length; k++) {
       const t = list[(idx + k + list.length) % list.length];
       if (!onDecks.has(t.id)) return t;
@@ -763,7 +743,8 @@ export class DJEngine {
       if (prev) this.load(d, prev, { play: wasPlaying, keepHistory: true });
       return;
     }
-    this.load(d, this.pickNext(deck.track), { play: wasPlaying });
+    const t = this.pickNext(deck.track);
+    if (t) this.load(d, t, { play: wasPlaying });
   }
 
   /** Library "play": mix the track in on the idle deck (or start it). */
@@ -794,17 +775,14 @@ export class DJEngine {
   }
 
   // ---------- mixing ----------
-  mixNow() {
-    const other: Side = this.live() === 0 ? 1 : 0;
-    this.mixTo(other, this.state.mixLen);
-  }
-
   mixTo(to: Side, seconds: number) {
     if (this.mix) this.finishMix(true);
     const from: Side = to === 0 ? 1 : 0;
     const deck = this.state.decks[to];
     if (!deck.track || this.spent[to]) {
-      this.load(to, this.pickNext(this.state.decks[from].track), { play: true });
+      const t = this.pickNext(this.state.decks[from].track);
+      if (!t) return;
+      this.load(to, t, { play: true });
     } else if (!deck.playing) {
       this.intent[to] = true;
       this.preload[to] = false;
@@ -866,6 +844,7 @@ export class DJEngine {
   private onState(d: Side, s: number) {
     const p = this.players[d];
     if (s === YT_STATE.PLAYING) {
+      this.holdStart(d);
       if (this.preload[d]) {
         // Preload finished buffering — hold it, silent and ready.
         this.preload[d] = false;
@@ -917,7 +896,10 @@ export class DJEngine {
         const other: Side = d === 0 ? 1 : 0;
         const o = this.state.decks[other];
         if (o.track && !this.spent[other] && !o.playing && !o.buffering) this.mixTo(other, 0.8);
-        else this.load(d, this.pickNext(this.state.decks[d].track), { play: true });
+        else {
+          const t = this.pickNext(this.state.decks[d].track);
+          if (t) this.load(d, t, { play: true });
+        }
       }
     }
   }
@@ -928,7 +910,7 @@ export class DJEngine {
     console.debug(`[wubz] deck ${d} video ${deck.track.videoIds[this.videoIdx[d]]} error ${code} (${deck.track.title})`);
     this.videoIdx[d] += 1;
     if (this.videoIdx[d] < deck.track.videoIds.length) {
-      this.startVideo(d, deck.track.videoIds[this.videoIdx[d]], this.intent[d]);
+      this.startVideo(d, deck.track.videoIds[this.videoIdx[d]], this.intent[d], this.startAt[d]);
       return;
     }
     // Every upload for this song refused to play here — skip it.
@@ -938,7 +920,13 @@ export class DJEngine {
       return;
     }
     const wanted = this.intent[d];
-    this.load(d, this.pickNext(deck.track), { play: wanted });
+    if (this.state.remix.on) {
+      this.remixPreparing = false;
+      void this.prepareRemix(d, wanted);
+      return;
+    }
+    const t = this.pickNext(deck.track);
+    if (t) this.load(d, t, { play: wanted });
   }
 
   private dur(d: Side) {
@@ -968,12 +956,17 @@ export class DJEngine {
   }
 
   private tick() {
+    if (this.state.sleepAt && Date.now() >= this.state.sleepAt) {
+      this.set({ sleepAt: null });
+      this.halt();
+    }
     this.updatePositionState();
     let decks = this.state.decks;
     let changed = false;
     for (const d of [0, 1] as Side[]) {
       const p = this.players[d];
-      if (!p || this.preload[d]) continue;
+      // Until a song really starts, its clock reads 0 and not where it will start.
+      if (!p || this.preload[d] || this.startAt[d] > 0) continue;
       const deck = decks[d];
       if (!deck.playing && !deck.buffering) continue;
       try {
@@ -1001,15 +994,15 @@ export class DJEngine {
       if (remaining < 0.8) this.seek(live, 0);
       return;
     }
-    if (!this.state.automix) return;
     const other: Side = live === 0 ? 1 : 0;
     const O = this.state.decks[other];
     // Warm the next track on the idle deck well before the mix point.
     if (remaining < 45 && (!O.track || this.spent[other]) && !O.playing) {
-      this.load(other, this.pickNext(L.track), { play: false });
+      const t = this.pickNext(L.track);
+      if (t) this.load(other, t, { play: false });
       return;
     }
-    if (remaining <= this.state.mixLen + 0.3 && O.track && !this.spent[other]) {
+    if (this.state.mixLen > 0 && remaining <= this.state.mixLen + 0.3 && O.track && !this.spent[other]) {
       this.mixTo(other, Math.max(1, Math.min(this.state.mixLen, remaining - 0.3)));
     }
   }
@@ -1017,19 +1010,17 @@ export class DJEngine {
   // ---------- persistence ----------
   save = () => {
     try {
-      const { decks, xf, master, automix, mixLen, shuffle, queue } = this.state;
+      const { decks, xf, shuffle, queue, repeat } = this.state;
       const deck = (d: DeckState) => (d.track ? { id: d.track.id, t: Math.round(d.time) } : undefined);
       const data: Saved = {
         a: deck(decks[0]),
         b: deck(decks[1]),
         live: this.live(),
         xf,
-        master,
-        automix,
-        mixLen,
         shuffle,
+        repeat,
+        context: this.context === CATALOG ? undefined : this.context.slice(0, 300).map((t) => t.id),
         queue: queue.map((q) => q.id),
-        lang: this.savedLang,
         savedAt: Date.now(),
       };
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -1045,14 +1036,13 @@ export class DJEngine {
     if (fresh) {
       this.set({
         xf: typeof s.xf === "number" ? s.xf : 0,
-        master: typeof s.master === "number" ? s.master : 1,
-        automix: s.automix ?? true,
-        mixLen: typeof s.mixLen === "number" ? s.mixLen : 8,
         shuffle: !!s.shuffle,
+        repeat: s.repeat === "one" || s.repeat === "all" ? s.repeat : "off",
         queue: (s.queue ?? []).map((id) => TRACK_BY_ID.get(id)).filter((t): t is Track => !!t),
       });
-      if (s.lang) this.savedLang = s.lang;
     }
+    const known = (s.context ?? []).map((id) => TRACK_BY_ID.get(id)).filter((t): t is Track => !!t);
+    if (fresh && known.length) this.context = known;
     const a = fresh && s.a ? TRACK_BY_ID.get(s.a.id) : undefined;
     const b = fresh && s.b ? TRACK_BY_ID.get(s.b.id) : undefined;
     const live: Side = fresh && s.live === 1 && b ? 1 : 0;
@@ -1062,10 +1052,8 @@ export class DJEngine {
       if (b) this.load(1, b, { at: s.b!.t });
       if (live === 1 && !a) this.setXf(1);
     } else {
-      // First visit: open with a Nepali hit, like the original radio.
-      const nepali = CATALOG.filter((t) => t.lang === "ne");
-      const first = nepali[Math.floor(Math.random() * Math.min(45, nepali.length))] ?? CATALOG[0];
-      this.load(0, first);
+      // First visit: open with one of the biggest hits.
+      this.load(0, HITS[Math.floor(Math.random() * 20)]);
       this.setXf(0);
     }
     // Nothing autoplays: show the "tap to play" card until the user starts a song.

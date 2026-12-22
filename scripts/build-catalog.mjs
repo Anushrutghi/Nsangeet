@@ -10,7 +10,7 @@
 import { writeFile, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { NEPALI, HINDI, ENGLISH } from "./songs.mjs";
+import { NEPALI, HINDI, ENGLISH, WORLD } from "./songs.mjs";
 import { PLAYLISTS } from "./playlists.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -227,6 +227,7 @@ const jobs = [
   ...NEPALI.map((s) => [s, "ne"]),
   ...HINDI.map((s) => [s, "hi"]),
   ...ENGLISH.map((s) => [s, "en"]),
+  ...WORLD.map(([title, artist, lang, ...ids]) => [[title, artist, ...ids], lang]),
 ];
 // Playlist songs not already in the seed lists (all English-language here).
 {
