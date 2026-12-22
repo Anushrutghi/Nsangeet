@@ -8,15 +8,28 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import java.util.Calendar
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** What the screens show and do. Talks to [PlaybackService], which does the playing. */
 class AppModel(app: Application) : AndroidViewModel(app) {
     val store = Store.get(app)
+    val settings = Settings.get(app)
     val catalog = Catalog(asset("catalog.json"), asset("playlists.json"))
+    val remixes = Song.listFromJson(asset("remixes.json"))
     val lyrics = LyricsClient(YouTube.client)
+    private val spotify = Spotify(YouTube.client, YouTube)
 
     var song by mutableStateOf<Song?>(null)
         private set
@@ -63,6 +76,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         queue = List(p.mediaItemCount) { p.getMediaItemAt(it).toSong() }.filterNotNull()
     }
 
+    /** Fills the screens without a player, for tests that look at them. */
+    internal fun showForTest(songs: List<Song>, at: Int) {
+        queue = songs
+        index = at
+        song = songs[at]
+        playing = true
+    }
+
     private fun read(p: Player) {
         index = p.currentMediaItemIndex
         song = queue.getOrNull(index)
@@ -72,13 +93,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         problem = p.playerError?.let { "Can’t play this right now. Check your connection, then tap play." }
     }
 
-    /** Seconds into the song. */
+    /** Seconds into what is playing: the song, or the part of it that Remix picked. */
     fun position() = (player?.currentPosition ?: 0) / 1000.0
+
+    /** Where the playing part starts in the song. */
+    fun partStart() = player?.currentMediaItem?.startsAt ?: 0.0
+
+    fun songLength() = if (partStart() > 0) song?.duration?.toDouble() ?: 0.0 else duration()
 
     fun duration(): Double = player?.duration?.takeIf { it > 0 }?.let { it / 1000.0 } ?: song?.duration?.toDouble() ?: 0.0
 
     fun play(songs: List<Song>, start: Song) {
         val p = player ?: return
+        Extras.dropParty()
         p.setMediaItems(songs.map { it.toMediaItem() }, songs.indexOf(start).coerceAtLeast(0), 0)
         p.prepare()
         p.play()
@@ -95,6 +122,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun next() = moveTo { it.seekToNextMediaItem() }
     fun previous() = moveTo { it.seekToPrevious() }
+    fun previousSong() = moveTo { it.seekToPreviousMediaItem() }
     fun jumpTo(i: Int) = moveTo { it.seekToDefaultPosition(i); it.play() }
     fun seek(seconds: Double) = moveTo { it.seekTo((seconds * 1000).toLong()) }
 
@@ -132,6 +160,111 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_OFF
             else -> Player.REPEAT_MODE_ALL
         }
+    }
+
+    fun artist(song: Song) = catalog.artists.find { it.name == song.mainArtist }
+
+    // ---------- search ----------
+
+    var query by mutableStateOf("")
+        private set
+    var found by mutableStateOf<List<Song>>(emptyList())
+        private set
+    var searching by mutableStateOf(false)
+        private set
+    var searchFailed by mutableStateOf(false)
+        private set
+
+    /** The name of the shared Spotify playlist, album or song being shown. */
+    var spotifyName by mutableStateOf<String?>(null)
+        private set
+    private var feed: SearchFeed? = null
+    private var search: Job? = null
+
+    fun search(text: String) {
+        query = text
+        search?.cancel()
+        feed = null
+        spotifyName = null
+        searchFailed = false
+        found = emptyList()
+        searching = text.isNotBlank()
+        if (!searching) return
+        if (Spotify.isLink(text)) return readSpotify(text)
+        val next = SearchFeed(text.trim(), catalog, YouTube)
+        feed = next
+        found = next.songs
+        search = viewModelScope.launch {
+            delay(400) // wait for a pause in typing
+            load(next)
+        }
+    }
+
+    /** The next page of results, when the end of the list comes into view. */
+    fun moreResults() {
+        val f = feed ?: return
+        if (searching || f.done || searchFailed) return
+        search = viewModelScope.launch { load(f) }
+    }
+
+    fun retrySearch() = search(query)
+
+    private suspend fun load(f: SearchFeed) {
+        searching = true
+        val ok = attempt { f.more() }
+        if (feed !== f) return
+        found = f.songs
+        searchFailed = ok == null
+        searching = false
+    }
+
+    private fun readSpotify(link: String) {
+        search = viewModelScope.launch {
+            val list = attempt { spotify.read(link) }
+            spotifyName = list?.name
+            searchFailed = list == null
+            for (some in list?.tracks.orEmpty().chunked(5)) {
+                val songs = some.map { track -> async { attempt { spotify.match(track) } } }.awaitAll()
+                found = (found + songs.filterNotNull()).distinctBy { it.id }
+            }
+            searching = false
+        }
+    }
+
+    // ---------- fresh songs for Home ----------
+
+    class Shelf(val title: String, val songs: List<Song>)
+
+    var fresh by mutableStateOf<List<Shelf>>(emptyList())
+        private set
+    private var freshFor: String? = null
+
+    /** Loads the shelves that come from YouTube, again only when the last played song changed. */
+    fun loadFresh() {
+        val last = store.recents.value.firstOrNull()
+        val key = last?.id ?: "none"
+        if (freshFor == key) return
+        freshFor = key
+        val year = Calendar.getInstance().get(Calendar.YEAR)
+        viewModelScope.launch {
+            val jobs = buildList {
+                if (last != null) add("Because you played ${last.title}" to { YouTube.similar(last) })
+                add("New Nepali songs" to { YouTube.page("new nepali songs $year", Kind.Songs, null).songs })
+                add("New Hindi songs" to { YouTube.page("new bollywood songs $year", Kind.Songs, null).songs })
+                for ((title, id) in YouTube.CHARTS) add(title to { YouTube.playlist(id) })
+            }.map { (title, load) -> async { attempt(load)?.takeIf { it.isNotEmpty() }?.let { Shelf(title, it.take(40)) } } }
+            val shelves = jobs.awaitAll().filterNotNull()
+            if (shelves.isEmpty()) freshFor = null else fresh = shelves // offline: try again next time
+        }
+    }
+
+    /** Runs a network call off the main thread; null if it fails. */
+    private suspend fun <T> attempt(call: () -> T): T? = try {
+        withContext(Dispatchers.IO) { call() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     override fun onCleared() = MediaController.releaseFuture(connecting)

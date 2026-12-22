@@ -18,6 +18,8 @@ data class Song(
     val lyricOffset: Double = 0.0,
     /** Square cover. Catalog songs have none and use the video's thumbnail. */
     val art: String? = null,
+    /** Views of its most played official video, December 2026; 0 when unknown. */
+    val views: Long = 0,
 ) {
     val cover get() = art ?: "https://i.ytimg.com/vi/${videoIds[0]}/mqdefault.jpg"
     val largeCover get() = art ?: "https://i.ytimg.com/vi/${videoIds[0]}/hqdefault.jpg"
@@ -28,7 +30,7 @@ data class Song(
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("title", title).put("artist", artist).put("lang", lang)
         .put("videoIds", JSONArray(videoIds)).put("duration", duration)
-        .put("lrclibId", lrclibId).put("sync", sync).put("lyricOffset", lyricOffset).put("art", art)
+        .put("lrclibId", lrclibId).put("sync", sync).put("lyricOffset", lyricOffset).put("art", art).put("views", views)
 
     companion object {
         private val FEATURING = Regex("""\s*(?:&|,|\bft\.?|\bfeat\.?)\s*""", RegexOption.IGNORE_CASE)
@@ -46,6 +48,7 @@ data class Song(
                 sync = if (o.isNull("sync")) null else o.getString("sync"),
                 lyricOffset = o.optDouble("lyricOffset", 0.0),
                 art = if (o.isNull("art")) null else o.getString("art"),
+                views = o.optLong("views"),
             )
         }
 
@@ -58,13 +61,26 @@ data class Song(
     }
 }
 
+/** 6400000000 becomes "6.4B plays". */
+fun plays(views: Long): String {
+    val (n, unit) = when {
+        views >= 1_000_000_000 -> views / 1e9 to "B"
+        views >= 1_000_000 -> views / 1e6 to "M"
+        else -> views / 1e3 to "K"
+    }
+    return String.format(java.util.Locale.ROOT, if (n < 10 && unit != "K") "%.1f" else "%.0f", n) + "$unit plays"
+}
+
 /** A list of songs with a page of its own: a playlist or an artist. */
 data class Collection(val name: String, val songs: List<Song>)
 
 /** The songs that ship with the app, from the same files the website uses. */
 class Catalog(catalogJson: String, playlistsJson: String) {
     val songs = Song.listFromJson(catalogJson).filter { it.videoIds.isNotEmpty() }
-    val byLang = songs.groupBy { it.lang }
+
+    /** The most played songs of all time, by YouTube views. */
+    val hits = Collection("All-time hits", songs.sortedByDescending { it.views }.take(100))
+    val nepalHits = Collection("Biggest in Nepal", songs.filter { it.lang == "ne" }.sortedByDescending { it.views }.take(30))
     val artists = songs.groupBy { it.mainArtist }.map { Collection(it.key, it.value) }
         .sortedWith(compareByDescending<Collection> { it.songs.size }.thenBy { it.name })
     val playlists: List<Collection> = run {

@@ -12,7 +12,10 @@ class CatalogTest {
     @Test
     fun loadsEverySong() {
         assertTrue(catalog.songs.size > 400)
-        assertEquals(setOf("ne", "hi", "en"), catalog.byLang.keys)
+        assertEquals(100, catalog.hits.songs.size)
+        assertEquals(catalog.songs.maxOf { it.views }, catalog.hits.songs[0].views)
+        assertEquals("6.4B plays", plays(6_400_000_000))
+        assertEquals("87M plays", plays(87_000_000))
         assertEquals(catalog.songs.size, catalog.songs.map { it.id }.toSet().size)
         assertTrue(catalog.playlists.isNotEmpty())
         assertEquals(catalog.songs.size, catalog.artists.sumOf { it.songs.size })
