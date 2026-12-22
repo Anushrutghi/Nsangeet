@@ -20,14 +20,14 @@ export type Track = {
   sync?: "exact" | "approx" | "plain" | "none";
   /** Timing was confirmed against the captions of this exact video. */
   checked?: boolean;
-  /** A DJ remix upload (Remix section) rather than an original. */
+  /** A remix upload rather than an original. */
   remix?: boolean;
 };
 
 export const CATALOG: Track[] = raw as Track[];
 
-/** DJ remix uploads (Remix section). Not mixed into the main library. */
-export const REMIXES: Track[] = (rawRemixes as Track[]).map((t) => ({ ...t, remix: true }));
+/** Remix uploads, kept so ones already liked or played still show in the Library. */
+const REMIXES: Track[] = (rawRemixes as Track[]).map((t) => ({ ...t, remix: true }));
 
 export const TRACK_BY_ID = new Map([...CATALOG, ...REMIXES].map((t) => [t.id, t]));
 
@@ -51,8 +51,6 @@ export const LANGS: { id: Lang | "all"; label: string; native: string }[] = [
   { id: "en", label: "English", native: "English" },
 ];
 
-export const LANG_SHORT: Record<Lang, string> = { ne: "NE", hi: "HI", en: "EN" };
-
 /** Main credited artist: "Sushant KC ft. Jhuma Limbu" → "Sushant KC". */
 export function primaryArtist(artist: string) {
   return artist.split(/\s*(?:&|,|\bft\.?|\bfeat\.?)\s*/i)[0].trim();
@@ -60,10 +58,6 @@ export function primaryArtist(artist: string) {
 
 export function thumb(track: Track, size: "mq" | "hq" = "mq") {
   return `https://i.ytimg.com/vi/${track.videoIds[0]}/${size}default.jpg`;
-}
-
-export function countBy(lang: Lang) {
-  return CATALOG.filter((t) => t.lang === lang).length;
 }
 
 export function formatTime(s: number) {

@@ -1,5 +1,5 @@
-// Lyrics fetching, LRC parsing and chorus detection — shared by the
-// lyrics view and the Auto Remix engine.
+// Lyrics fetching, LRC parsing and timing — used by the
+// lyrics view.
 
 import { primaryArtist, type Track } from "./catalog";
 import { romanize } from "./romanize";
@@ -95,42 +95,4 @@ export function lyricShift(track: Track, data: LyricsData | null, videoDuration:
   // No record length: only shift when the video clearly runs past the words.
   const gap = video - end;
   return gap >= 30 ? Math.max(0, Math.min(180, gap - 5)) : 0;
-}
-
-/**
- * The part of a song Auto Remix plays, in video time. `hook` is the moment the
- * most-repeated line (the chorus) is first sung; `end` is the start of the
- * lyric line nearest to `len` seconds later, so a song never leaves mid-word.
- * Without timed lyrics the hook falls back to ~35% in.
- */
-export async function remixSegment(track: Track, len: number): Promise<{ hook: number; end: number }> {
-  const dur = track.duration || 210;
-  const at = (t: number) => Math.max(4, Math.min(t, dur - 25));
-  const until = (hook: number, t: number) => Math.max(hook + 12, Math.min(t, dur - 3));
-  const guess = at(Math.round(dur * 0.35));
-  const plain = { hook: guess, end: until(guess, guess + len) };
-  let data: LyricsData | null = null;
-  try {
-    data = await fetchLyrics(track);
-  } catch {}
-  const lines = data?.lines ?? [];
-  if (track.sync === "plain" || track.sync === "none" || lines.length < 6) return plain;
-  const key = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-  const counts = new Map<string, { n: number; first: number }>();
-  for (const l of lines) {
-    const k = key(l.text);
-    if (k.length < 8) continue;
-    const c = counts.get(k);
-    if (c) c.n += 1;
-    else counts.set(k, { n: 1, first: l.time });
-  }
-  let best: { n: number; first: number } | null = null;
-  for (const c of counts.values()) if (c.n >= 2 && (!best || c.n > best.n || (c.n === best.n && c.first < best.first))) best = c;
-  const offset = lyricShift(track, data, dur);
-  const starts = lines.map((l) => l.time + offset);
-  // No repeated line: start on whichever line is sung nearest to 35% in.
-  const near = (t: number) => starts.reduce((x, y) => (Math.abs(y - t) < Math.abs(x - t) ? y : x));
-  const hook = at(best ? best.first + offset : near(guess));
-  const line = near(hook + len);
-  return { hook, end: until(hook, Math.abs(line - hook - len) <= 7 ? line : hook + len) };
 }
