@@ -69,8 +69,31 @@ enum class Effect(val label: String, val sound: Sound) {
 class Settings private constructor(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-    var theme by choice("theme", Theme.Midnight)
+    var theme by choice("theme", Theme.Phone)
     var accent by choice("accent", Accent.Lime)
+
+    /** The ready color of the home screen icon, and of the logo unless it has colors of your own. */
+    var icon by choice("icon", LogoColor.Silver)
+        private set
+    var ownLogo by saved("ownLogo", false)
+    private var logoFrom by saved("logoFrom", -1f)
+    private var logoTo by saved("logoTo", -1f)
+
+    /** Your own two colors; the ready ones until you pick. */
+    var ownFrom: Int
+        get() = if (logoFrom < 0f) icon.from else logoFrom.toInt()
+        set(v) { logoFrom = v.toFloat() }
+    var ownTo: Int
+        get() = if (logoTo < 0f) icon.to else logoTo.toInt()
+        set(v) { logoTo = v.toFloat() }
+
+    val logo get() = if (ownLogo) LogoLook(ownFrom, ownTo) else LogoLook(icon.from, icon.to)
+
+    fun pickLogo(color: LogoColor) {
+        icon = color
+        ownLogo = false
+    }
+
     var glass by choice("glass", GlassLevel.Strong)
     var motion by saved("motion", true)
     var textSize by saved("textSize", 1f)

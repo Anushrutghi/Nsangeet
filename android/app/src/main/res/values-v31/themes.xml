@@ -4,4 +4,32 @@
         <item name="android:windowSplashScreenBackground">@color/start</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash</item>
     </style>
+    <style name="Theme.Wubz.Silver">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash</item>
+    </style>
+    <style name="Theme.Wubz.Sunset">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_sunset</item>
+    </style>
+    <style name="Theme.Wubz.Lime">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_lime</item>
+    </style>
+    <style name="Theme.Wubz.Violet">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_violet</item>
+    </style>
+    <style name="Theme.Wubz.Sky">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_sky</item>
+    </style>
+    <style name="Theme.Wubz.Pink">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_pink</item>
+    </style>
+    <style name="Theme.Wubz.Gold">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_gold</item>
+    </style>
+    <style name="Theme.Wubz.Black">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_black</item>
+    </style>
+    <!-- Colors of your own can't be drawn before the app runs: start empty. -->
+    <style name="Theme.Wubz.Own">
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
 </resources>

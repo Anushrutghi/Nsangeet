@@ -81,6 +81,7 @@ export const ARTIST_BY_NAME = new Map(ARTISTS.map((a) => [a.name, a]));
 export const hasArtist = (name: string) => ARTIST_BY_NAME.has(name) || ARTIST_BY_NAME.has(primaryArtist(name));
 
 export function thumb(track: Track, size: "mq" | "hq" = "mq") {
+  if (track.id.startsWith("file-")) return "/icons/icon-512.png";
   return `https://i.ytimg.com/vi/${track.videoIds[0]}/${size}default.jpg`;
 }
 

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
@@ -31,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -127,6 +129,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
         Heading("Look")
         Choice("Theme", Theme.entries.map { it to it.label }, s.theme) { s.theme = it }
         Choice("Accent color", Accent.entries.map { it to it.label }, s.accent) { s.accent = it }
+        LogoChoice(model)
         Choice("Glass", GlassLevel.entries.map { it to it.label }, s.glass) { s.glass = it }
         Choice("Text size", listOf(0.9f to "Small", 1f to "Normal", 1.15f to "Large", 1.3f to "Largest"), s.textSize) { s.textSize = it }
         Toggle("Compact lists", s.compact, "Fits more songs on the screen") { s.compact = it }
@@ -149,6 +152,38 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
         About("Source code", "WUBZ on GitHub", "Open") { visit("https://github.com/Anushrutghi/Nsangeet") }
         About("Your data", "WUBZ has no accounts and no tracking of its own. Songs come from YouTube, and lyrics from LRCLIB.", "Website") { visit(SITE) }
         Box(Modifier.padding(bottom = LocalBottomSpace.current))
+    }
+}
+
+/** The logo's colors: ready ones, or any two. */
+@Composable
+private fun LogoChoice(model: AppModel) {
+    val s = model.settings
+    var second by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 16.dp, 4.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        Logo(s.logo, Modifier.size(52.dp))
+        Text("Logo color", Modifier.weight(1f), Wubz.Text, fontSize = 16.sp)
+        Pill("Play opening") { model.playOpening = true }
+    }
+    Chips {
+        for (c in LogoColor.entries) Pill(c.name, !s.ownLogo && s.icon == c) { s.pickLogo(c) }
+        Pill("Your own", s.ownLogo) { s.ownLogo = true }
+    }
+    if (s.ownLogo) {
+        Choice("Your own colors", listOf(false to "First", true to "Second"), second) { second = it }
+        // Kept here while you pick: a gray has no color of its own to read back.
+        val hsv = remember(second) { FloatArray(3).also { android.graphics.Color.colorToHSV(if (second) s.ownTo else s.ownFrom, it) }.toList().toMutableStateList() }
+        fun set(i: Int, v: Float) {
+            hsv[i] = v
+            val color = android.graphics.Color.HSVToColor(hsv.toFloatArray()) and 0xFFFFFF
+            if (second) s.ownTo = color else s.ownFrom = color
+        }
+        Amount("Color", hsv[0], 0f..360f, f("%.0f°", hsv[0])) { set(0, it) }
+        Amount("Strength", hsv[1], 0f..1f, f("%.0f%%", hsv[1] * 100)) { set(1, it) }
+        Amount("Brightness", hsv[2], 0f..1f, f("%.0f%%", hsv[2] * 100)) { set(2, it) }
+        Hint("These show inside WUBZ. The home screen icon keeps the ready color you picked last.")
+    } else {
+        Hint("The home screen icon changes when you leave WUBZ and no music is playing.")
     }
 }
 

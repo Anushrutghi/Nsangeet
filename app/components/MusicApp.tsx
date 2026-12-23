@@ -4,6 +4,7 @@ import { Activity, useCallback, useDeferredValue, useEffect, useLayoutEffect, us
 import { flushSync } from "react-dom";
 import { ARTIST_BY_NAME, primaryArtist, thumb, type Track } from "../lib/catalog";
 import { getEngine, useEngine } from "../lib/engine";
+import { isFile, loadFiles, useFiles } from "../lib/files";
 import { resumeImports } from "../lib/importer";
 import { fromYouTube } from "../lib/outside";
 import { landed, morph, watchPresses } from "../lib/morph";
@@ -12,6 +13,7 @@ import { radio } from "../lib/similar";
 import { applyLook, pushRecent, setSettings, toggleLike, userStore } from "../lib/userdata";
 import AndroidScreen from "./AndroidScreen";
 import { ClockIcon, DiscoverIcon, HeartIcon, HomeIcon, ImportIcon, LibraryNavIcon, QueueIcon, RemixIcon, SearchNavIcon, SettingsIcon, VideoIcon } from "./icons";
+import FilesScreen from "./FilesScreen";
 import ImportScreen from "./ImportScreen";
 import { fetchLyrics } from "./Lyrics";
 import Logo from "./Logo";
@@ -97,10 +99,13 @@ export default function MusicApp({ path: first }: { path: string }) {
   const [video, setVideo] = useState(false);
   const [from, setFrom] = useState("WUBZ");
   const way = useWay(at);
+  useFiles(); // lists that hold files show them once they are found
 
   useEffect(() => {
     if (!hostA.current || !hostB.current) return;
-    engine.start([hostA.current.firstElementChild as HTMLElement, hostB.current.firstElementChild as HTMLElement]);
+    const hosts: [HTMLElement, HTMLElement] = [hostA.current.firstElementChild as HTMLElement, hostB.current.firstElementChild as HTMLElement];
+    // The last song may be a file. A browser that is slow to find them doesn't hold up the music.
+    void Promise.race([loadFiles(), new Promise((r) => setTimeout(r, 800))]).then(() => engine.start(hosts));
     applyLook();
     resumeImports();
   }, [engine]);
@@ -123,7 +128,7 @@ export default function MusicApp({ path: first }: { path: string }) {
   }, [engine, trackId]);
   const anyPlaying = s.decks[0].playing || s.decks[1].playing;
   const likes = useMemo(() => new Set(user.likes), [user.likes]);
-  const showVideo = video || (!!track && fromYouTube(track));
+  const showVideo = !isFile(track) && (video || (!!track && fromYouTube(track)));
   useVideoSpot(sheet && showVideo, live === 0 ? hostA : hostB);
 
   // Remember what actually got played.
@@ -236,7 +241,7 @@ export default function MusicApp({ path: first }: { path: string }) {
         title: track.title,
         artist: track.artist,
         album: "WUBZ",
-        artwork: [{ src: thumb(track, "hq"), sizes: "480x360", type: "image/jpeg" }],
+        artwork: [isFile(track) ? { src: thumb(track), sizes: "512x512", type: "image/png" } : { src: thumb(track, "hq"), sizes: "480x360", type: "image/jpeg" }],
       });
     } catch {}
   }, [track]);
@@ -266,6 +271,7 @@ export default function MusicApp({ path: first }: { path: string }) {
     if (page === "/history") return <HistoryScreen user={user} />;
     if (page === "/settings") return <SettingsScreen user={user} />;
     if (page === "/android") return <AndroidScreen />;
+    if (page === "/files") return <FilesScreen />;
     if (page === "/import/spotify") return <ImportScreen key={search} url={query.get("url") ?? ""} />;
     if (page === "/youtube") return <SearchScreen youtube searches={user.searches} playlists={user.playlists} />;
     if (page === "/playlist") return <PlaylistScreen query={query} playlists={user.playlists} />;

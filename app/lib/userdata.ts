@@ -2,6 +2,7 @@
 // localStorage and exposed as an external store, so the server render (empty)
 // and the browser hydrate cleanly.
 
+import { isColor, LOGO, logoInk, logoQuery, logoSvg } from "./logo";
 import { TRACK_BY_ID, type Track } from "./catalog";
 import type { Named } from "./match";
 
@@ -59,8 +60,8 @@ export const DEFAULTS: Settings = {
   theme: "auto",
   look: 2,
   accent: "lime",
-  logoFrom: "#ff8a3d",
-  logoTo: "#e8284f",
+  logoFrom: LOGO.from,
+  logoTo: LOGO.to,
   glass: "strong",
   textSize: 1,
   compact: false,
@@ -125,7 +126,7 @@ function read(raw: unknown): UserData {
   const given = (d.settings ?? {}) as Record<string, unknown>;
   const settings = { ...DEFAULTS } as Record<string, unknown>;
   for (const [k, v] of Object.entries(DEFAULTS)) if (typeof given[k] === typeof v) settings[k] = given[k];
-  for (const k of ["logoFrom", "logoTo"] as const) if (!/^#[0-9a-f]{6}$/i.test(String(settings[k]))) settings[k] = DEFAULTS[k];
+  for (const k of ["logoFrom", "logoTo"] as const) if (!isColor(settings[k])) settings[k] = DEFAULTS[k];
   if (given.look !== 2) {
     settings.look = 2;
     if (settings.theme === "midnight") settings.theme = "auto";
@@ -259,37 +260,42 @@ export function setSettings(patch: Partial<Settings>) {
   applyLook();
 }
 
-/** White bars, or dark ones when the logo's colors are light. */
-export function logoInk(from: string, to: string) {
-  const light = (hex: string) => {
-    const n = parseInt(hex.slice(1), 16);
-    return (n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11;
+/** The icons that the browser and the phone's home screen take from the page, in the logo's colors. */
+function paintIcons(from: string, to: string) {
+  const own = from !== DEFAULTS.logoFrom || to !== DEFAULTS.logoTo;
+  const colors = logoQuery(from, to);
+  const icons = {
+    icon: `data:image/svg+xml,${encodeURIComponent(logoSvg(from, to))}`,
+    "apple-touch-icon": `/logo.png?${colors}&size=180&shape=full`,
+    manifest: `/app.webmanifest?${colors}`,
   };
-  return light(from) + light(to) > 340 ? "#080b14" : "#ffffff";
+  for (const [rel, href] of Object.entries(icons))
+    for (const link of document.querySelectorAll<HTMLLinkElement>(`link[rel="${rel}"]`)) {
+      link.dataset.first ??= link.getAttribute("href") ?? "";
+      const next = own ? href : link.dataset.first;
+      if (link.getAttribute("href") !== next) link.setAttribute("href", next);
+    }
 }
 
-/** The browser tab's icon, in the logo's colors. */
-function paintTab(from: string, to: string, ink: string) {
-  const own = from !== DEFAULTS.logoFrom || to !== DEFAULTS.logoTo;
-  const bars = [90, 210, 300, 160, 300, 210, 90].map((h, i) => `<rect x="${104 + i * 46}" y="115" width="28" height="${h}" rx="14"/>`).join("");
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><linearGradient id="t" x2="1" y2="1"><stop stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient><rect width="512" height="512" rx="112" fill="url(#t)"/><g fill="${ink}"><rect x="78" y="97" width="356" height="36" rx="18"/>${bars}</g></svg>`;
-  for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]')) {
-    link.dataset.first ??= link.getAttribute("href") ?? "";
-    link.href = own ? `data:image/svg+xml,${encodeURIComponent(svg)}` : link.dataset.first;
-  }
-}
+let watching: MutationObserver | undefined;
 
 /** Puts the look on <html>, where the CSS reads it. */
 export function applyLook() {
   const { theme, accent, glass, textSize, compact, motion, logoFrom, logoTo } = userStore.get().settings;
   Object.assign(document.documentElement.dataset, { theme, accent, glass, compact, motion });
   const { style } = document.documentElement;
-  const ink = logoInk(logoFrom, logoTo);
   style.setProperty("--type", `${textSize}`);
   style.setProperty("--logo-from", logoFrom);
   style.setProperty("--logo-to", logoTo);
-  style.setProperty("--logo-ink", ink);
-  paintTab(logoFrom, logoTo, ink);
+  style.setProperty("--logo-ink", logoInk(logoFrom, logoTo));
+  paintIcons(logoFrom, logoTo);
+  // Next.js may add the page's own icons again a moment later.
+  if (watching) return;
+  watching = new MutationObserver(() => {
+    const { logoFrom, logoTo } = userStore.get().settings;
+    paintIcons(logoFrom, logoTo);
+  });
+  watching.observe(document.head, { childList: true });
 }
 
 /** The same, before the first paint, so the page never flashes. */

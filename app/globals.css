@@ -2,8 +2,8 @@
 
 :root {
   --type: 1;
-  --logo-from: #ff8a3d;
-  --logo-to: #e8284f;
+  --logo-from: #ebebeb;
+  --logo-to: #101010;
   --logo-ink: #fff;
   --bg: #080b14;
   --surface: #101525;
@@ -1567,13 +1567,13 @@ select.chip {
 .opening i {
   width: 112px;
   height: 112px;
-  border: 2px solid var(--logo-from);
+  /* Between the two colors, so it shows on white and on black. */
+  border: 2px solid color-mix(in srgb, var(--logo-from), var(--logo-to));
   border-radius: 21.9%;
   opacity: 0;
   animation: ring 0.56s ease-out 0.62s;
 }
 .opening i + i {
-  border-color: var(--logo-to);
   animation-delay: 0.94s;
 }
 .opening p {

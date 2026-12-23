@@ -151,7 +151,7 @@ class PlaybackService : MediaSessionService() {
         settings.onChange = ::applySettings
         player.addListener(Events())
         val openApp = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+            this, 0, Intent(this, WubzActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)

@@ -93,7 +93,7 @@ export function ListCard({ list }: { list: AnyList }) {
   );
 }
 
-const Back = ({ to = "/library" }: { to?: string }) => (
+export const Back = ({ to = "/library" }: { to?: string }) => (
   <button type="button" className="icon-btn back" aria-label="Back" onClick={() => (history.length > 1 ? history.back() : go(to))}>
     <BackIcon />
   </button>
@@ -276,6 +276,7 @@ export const LibraryScreen = memo(function LibraryScreen({ user }: { user: UserD
         <Tile icon={<ClockIcon />} label="Listening history" onClick={() => go("/history")} />
         <Tile icon={<PlayIcon />} label="Queue" onClick={() => go("/queue")} />
         <Tile icon={<ImportIcon />} label="Import playlist" onClick={() => go("/import/spotify")} />
+        <Tile icon={<PlusIcon />} label="Your music files" onClick={() => go("/files")} />
       </div>
       <section className="section">
         <SectionHead title="Playlists">

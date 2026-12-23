@@ -43,6 +43,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val lyrics = LyricsClient(YouTube.client)
     private val spotify = Spotify(YouTube.client, YouTube)
 
+    /** Settings asks to see the opening again. */
+    var playOpening by mutableStateOf(false)
+
     var song by mutableStateOf<Song?>(null)
         private set
     var playing by mutableStateOf(false)

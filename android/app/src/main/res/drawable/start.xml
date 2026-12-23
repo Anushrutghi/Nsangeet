@@ -1,4 +1,0 @@
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/start" />
-    <item android:drawable="@drawable/splash" android:gravity="center" android:width="288dp" android:height="288dp" />
-</layer-list>

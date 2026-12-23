@@ -2,6 +2,7 @@ package app.wubz.player
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Binder
@@ -142,7 +143,7 @@ class ScreensTest {
     fun openingPlaysOnceAndLeaves() {
         var done = 0
         compose.mainClock.autoAdvance = false
-        compose.setContent { Opening { done++ } }
+        compose.setContent { Opening(LogoLook(0xEBEBEB, 0x101010)) { done++ } }
         var at = 0L
         for (t in listOf(16L, 300L, 540L, 716L, 1036L, 1250L, 1440L)) {
             compose.mainClock.advanceTimeBy(t - at)
@@ -401,6 +402,40 @@ class ScreensTest {
         shot("opening")
         compose.mainClock.advanceTimeBy(2_000)
         compose.onNodeWithText("Search songs, artists or paste a link").assertExists()
+    }
+
+    @Test
+    fun theLogoTakesTheChosenColors() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        fun icons() = app.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName), 0)
+            .map { it.activityInfo.name.substringAfterLast('.') }
+        val s = model.settings
+        assertEquals(LogoColor.Silver, s.icon)
+        assertEquals(listOf("MainActivity"), icons())
+        // Every ready color has an entry in the manifest, and one icon is there at a time.
+        for (c in LogoColor.entries.reversed()) {
+            showIcon(app, c)
+            assertEquals(listOf(c.entry), icons())
+        }
+        compose.setContent { WubzApp(model, opening = false) }
+        press("Settings")
+        compose.onNodeWithText("Gold").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(LogoColor.Gold, s.icon)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF080B14), s.logo.ink)
+        compose.onNodeWithText("Your own").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        s.ownFrom = 0xFF0000
+        s.ownTo = 0x0000FF
+        assertEquals(androidx.compose.ui.graphics.Color.Red, s.logo.from)
+        assertEquals(androidx.compose.ui.graphics.Color.White, s.logo.ink)
+        assertEquals(LogoColor.Gold, s.icon)
+        compose.onNodeWithText("Compact lists").performScrollTo()
+        shot("logo-own")
+        compose.onNodeWithText("Play opening").performSemanticsAction(SemanticsActions.OnClick)
+        assertTrue(model.playOpening)
+        model.playOpening = false
+        compose.onNodeWithText("Silver").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        assertFalse(s.ownLogo)
+        shot("logo-silver")
     }
 
     @Test

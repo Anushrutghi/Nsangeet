@@ -3,6 +3,7 @@
 import { createContext, memo, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { formatTime, hasArtist, thumb, type Track } from "../lib/catalog";
+import { isFile } from "../lib/files";
 import { addToPlaylist, createPlaylist, userStore } from "../lib/userdata";
 import { CloseIcon, GripIcon, HeartIcon, MoreIcon, PlayIcon, PlayNextIcon, PlusIcon, QueueIcon, RadioIcon, ShareIcon, ShuffleIcon } from "./icons";
 
@@ -202,9 +203,11 @@ function TrackMenu({ track, onClose }: { track: Track; onClose: () => void }) {
           <span className="menu-ic">♪</span> Go to artist
         </button>
       )}
-      <button type="button" onClick={run(() => void share(track.title, `https://youtu.be/${track.videoIds[0]}`))}>
-        <ShareIcon /> Share
-      </button>
+      {!isFile(track) && (
+        <button type="button" onClick={run(() => void share(track.title, `https://youtu.be/${track.videoIds[0]}`))}>
+          <ShareIcon /> Share
+        </button>
+      )}
     </Dialog>
   );
 }

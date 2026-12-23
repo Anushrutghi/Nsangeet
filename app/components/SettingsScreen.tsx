@@ -150,7 +150,8 @@ const ACCENTS: [Settings["accent"], string][] = [
 ];
 
 const LOGOS: [string, string, string][] = [
-  ["Sunset", DEFAULTS.logoFrom, DEFAULTS.logoTo],
+  ["Silver", DEFAULTS.logoFrom, DEFAULTS.logoTo],
+  ["Sunset", "#ff8a3d", "#e8284f"],
   ["Lime", "#a3f536", "#16a34a"],
   ["Violet", "#a78bfa", "#6d28d9"],
   ["Sky", "#38bdf8", "#1d4ed8"],

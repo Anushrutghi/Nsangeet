@@ -1,5 +1,15 @@
 <resources>
     <style name="Theme.Wubz" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@drawable/start</item>
+        <item name="android:windowBackground">@color/start</item>
     </style>
+    <!-- One for each LogoColor. Before Android 12 a start screen can't follow the choice, so it is empty. -->
+    <style name="Theme.Wubz.Silver" />
+    <style name="Theme.Wubz.Sunset" />
+    <style name="Theme.Wubz.Lime" />
+    <style name="Theme.Wubz.Violet" />
+    <style name="Theme.Wubz.Sky" />
+    <style name="Theme.Wubz.Pink" />
+    <style name="Theme.Wubz.Gold" />
+    <style name="Theme.Wubz.Black" />
+    <style name="Theme.Wubz.Own" />
 </resources>

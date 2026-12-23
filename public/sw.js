@@ -1,5 +1,5 @@
 /* WUBZ service worker — network-first with app-shell cache fallback. */
-const CACHE = "wubz-v3";
+const CACHE = "wubz-v4";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {

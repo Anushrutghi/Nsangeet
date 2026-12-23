@@ -3,6 +3,7 @@
 import { memo, useContext, useRef, useState } from "react";
 import { formatTime, hasArtist, thumb, type Track } from "../lib/catalog";
 import { getEngine, useEngine, type DeckState, type Repeat, type Side } from "../lib/engine";
+import { isFile } from "../lib/files";
 import { setSettings, setSound, type Playlist, type Settings, type Sound } from "../lib/userdata";
 import {
   ChevronDownIcon,
@@ -322,7 +323,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
         <button type="button" className="chip" onClick={() => setBox("switch")}>
           <QueueIcon size={18} /> {from}
         </button>
-        <button type="button" className={`icon-btn ${video ? "on" : ""}`} aria-label="Show video" aria-pressed={video} onClick={() => onVideo(!video)}>
+        <button type="button" className={`icon-btn ${video ? "on" : ""}`} aria-label="Show video" aria-pressed={video} disabled={isFile(deck.track)} onClick={() => onVideo(!video)}>
           <VideoIcon size={24} />
         </button>
       </header>
@@ -362,7 +363,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
             <button type="button" className="icon-btn" aria-label="Speed and sleep timer" onClick={() => setBox("tune")}>
               <MoonIcon />
             </button>
-            <button type="button" className="icon-btn" aria-label="Share" onClick={() => void share(track.title, `https://youtu.be/${track.videoIds[0]}`)}>
+            <button type="button" className="icon-btn" aria-label="Share" disabled={isFile(track)} onClick={() => void share(track.title, `https://youtu.be/${track.videoIds[0]}`)}>
               <ShareIcon />
             </button>
           </div>
