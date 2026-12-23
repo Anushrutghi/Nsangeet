@@ -90,6 +90,28 @@ class SearchTest {
     }
 
     @Test
+    fun onlyTheExactUpdateIsKept() {
+        val server = MockWebServer()
+        val url = server.url("/wubz.apk").toString()
+        val file = java.io.File(java.nio.file.Files.createTempDirectory("wubz").toFile(), "update/wubz.apk")
+        val abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // the SHA-256 of "abc"
+        fun get(sha: String) = runCatching { downloadExact(OkHttpClient(), url, sha, file) {} }.isSuccess
+        assertFalse(get("")) // no fingerprint: not even asked for
+        assertEquals(0, server.requestCount)
+        server.enqueue(MockResponse().setBody("abd"))
+        assertFalse(get(abc))
+        assertFalse(file.exists())
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/other.apk"))
+        assertFalse(get(abc))
+        assertEquals(2, server.requestCount) // did not go to the other address
+        server.enqueue(MockResponse().setBody("abc"))
+        assertTrue(get(abc))
+        assertTrue(get(abc)) // still there: no second download
+        assertEquals(3, server.requestCount)
+        server.shutdown()
+    }
+
+    @Test
     fun importsOnlyWhatIsSurelyTheSameSong() {
         fun best(track: SpotifyTrack, vararg songs: Song) = Spotify(OkHttpClient(), { _, _, _ -> Results(songs.toList(), null) }).match(track)?.id
         val maya = SpotifyTrack("Lekaki He Maya", "Kandara", 236)

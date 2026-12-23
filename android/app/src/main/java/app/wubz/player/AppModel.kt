@@ -174,7 +174,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var getting by mutableStateOf<Getting>(Getting.No)
         private set
     internal var checked = 0L
-    private var newestCode = 0L
 
     /** WUBZ came to the front. It can stay in memory for days, so this looks again after a few hours. */
     fun opened() {
@@ -182,17 +181,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (System.currentTimeMillis() - checked > 6 * 3_600_000L) checkForUpdate()
     }
 
+    /** What the website says about its app: version and fingerprint. Blocks. */
+    private fun newestVersion() =
+        YouTube.client.newCall(Request.Builder().url("${BuildConfig.UPDATES}/app.json").build()).execute().use { r ->
+            if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
+            JSONObject(r.body!!.string())
+        }
+
     fun checkForUpdate(tell: Boolean = false) {
         viewModelScope.launch {
-            val newest = attempt {
-                YouTube.client.newCall(Request.Builder().url("${BuildConfig.UPDATES}/app.json").build()).execute().use { r ->
-                    if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
-                    JSONObject(r.body!!.string())
-                }
-            }
+            val newest = attempt { newestVersion() }
             if (newest != null) {
                 checked = System.currentTimeMillis()
-                newestCode = newest.optLong("code")
                 offer(newest.takeIf { it.optLong("code") > PackageInfoCompat.getLongVersionCode(installed) }?.optString("version"))
             }
             if (tell && update == null) say(if (newest == null) "Can’t check right now" else "You have the newest version")
@@ -218,8 +218,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val file = File(app.cacheDir, "update/wubz.apk")
             val code = PackageInfoCompat.getLongVersionCode(installed)
             val ok = attempt {
-                // Still there from an earlier try: no second download.
-                if (versionIn(app, file) < maxOf(newestCode, code + 1)) download(YouTube.client, "${BuildConfig.UPDATES}/wubz.apk", file) { getting = Getting.Loading(it) }
+                // Asked again now: the website may have a newer one since WUBZ opened.
+                downloadExact(YouTube.client, "${BuildConfig.UPDATES}/wubz.apk", newestVersion().optString("sha256"), file) { getting = Getting.Loading(it) }
                 versionIn(app, file) > code
             }
             if (ok != true) return@launch run { getting = Getting.Failed }

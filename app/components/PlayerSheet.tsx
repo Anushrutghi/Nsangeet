@@ -157,6 +157,7 @@ const TIMES: [number, string][] = [
 /** The sound YouTube's player lets a website change, for every song or only this one. */
 function SoundPane({ track, side, settings, own }: { track: Track; side: Side; settings: Settings; own?: Sound }) {
   const engine = getEngine();
+  const { openAndroid } = useActions();
   const { loop, times, played, remix } = useEngine();
   const now = () => engine.getSnapshot().decks[side].time;
   return (
@@ -209,9 +210,9 @@ function SoundPane({ track, side, settings, own }: { track: Track; side: Side; s
         <Volume value={settings.volume} />
       </Row>
       <Row title="Equalizer, bass and effects" note="Only in the WUBZ Android app. In a browser, YouTube’s player doesn’t let a website change its bass or treble.">
-        <a className="chip" href="/wubz.apk" download="WUBZ.apk">
+        <button type="button" className="chip" onClick={openAndroid}>
           Get the app
-        </a>
+        </button>
       </Row>
     </div>
   );

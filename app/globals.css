@@ -1205,6 +1205,11 @@ select.chip {
   display: block;
   color: var(--dim);
 }
+.fingerprint {
+  overflow-wrap: anywhere;
+  color: var(--dim);
+  font-size: 13px;
+}
 .set-row .field {
   width: 220px;
 }

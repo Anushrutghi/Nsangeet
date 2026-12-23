@@ -27,6 +27,7 @@ import androidx.core.content.IntentCompat
 import androidx.core.content.pm.PackageInfoCompat
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -69,6 +70,35 @@ fun download(client: OkHttpClient, url: String, file: File, progress: (Float) ->
     }
     file.delete()
     if (!part.renameTo(file)) throw IOException("Can’t save the download")
+}
+
+/** The fingerprint (SHA-256) of this file, or null if there is none. Blocks. */
+fun fingerprint(file: File): String? {
+    if (!file.exists()) return null
+    val sha = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            sha.update(buffer, 0, n)
+        }
+    }
+    return sha.digest().joinToString("") { "%02x".format(it) }
+}
+
+/**
+ * Gets the file with exactly this fingerprint, from [url] only and not from an address it points to.
+ * One that is still there from an earlier try is used again; any other file is thrown away. Blocks.
+ */
+fun downloadExact(client: OkHttpClient, url: String, sha256: String, file: File, progress: (Float) -> Unit) {
+    if (sha256.length != 64) throw IOException("The website gave no fingerprint")
+    if (fingerprint(file).equals(sha256, ignoreCase = true)) return
+    download(client.newBuilder().followRedirects(false).build(), url, file, progress)
+    if (!fingerprint(file).equals(sha256, ignoreCase = true)) {
+        file.delete()
+        throw IOException("This is not the file the website promised")
+    }
 }
 
 /** The version code of WUBZ in this file, or 0 if it is something else. Android itself checks who signed it. */
