@@ -29,6 +29,8 @@ export type Play = { id: string; at: number };
 export type Settings = {
   name: string;
   theme: "midnight" | "black" | "white" | "auto";
+  /** 2: chosen since WUBZ follows the device. Before that "midnight" was everyone's start, not a choice. */
+  look: number;
   accent: "lime" | "violet" | "sky" | "mono";
   /** How see-through the bars and menus are. */
   glass: "off" | "light" | "strong";
@@ -51,7 +53,8 @@ export type Settings = {
 
 export const DEFAULTS: Settings = {
   name: "",
-  theme: "midnight",
+  theme: "auto",
+  look: 2,
   accent: "lime",
   glass: "strong",
   textSize: 1,
@@ -117,6 +120,10 @@ function read(raw: unknown): UserData {
   const given = (d.settings ?? {}) as Record<string, unknown>;
   const settings = { ...DEFAULTS } as Record<string, unknown>;
   for (const [k, v] of Object.entries(DEFAULTS)) if (typeof given[k] === typeof v) settings[k] = given[k];
+  if (given.look !== 2) {
+    settings.look = 2;
+    if (settings.theme === "midnight") settings.theme = "auto";
+  }
   return {
     likes: strings(d.likes),
     recents: strings(d.recents),
@@ -254,7 +261,7 @@ export function applyLook() {
 }
 
 /** The same, before the first paint, so the page never flashes. */
-export const LOOK_SCRIPT = `try{var s=(JSON.parse(localStorage.getItem("${USER_KEY}"))||{}).settings||{},d=document.documentElement.dataset;d.theme=s.theme||"midnight";d.accent=s.accent||"lime";d.compact=!!s.compact;d.motion=s.motion!==false;d.glass=s.glass||"strong";document.documentElement.style.setProperty("--type",+s.textSize||1)}catch(e){}`;
+export const LOOK_SCRIPT = `try{var s=(JSON.parse(localStorage.getItem("${USER_KEY}"))||{}).settings||{},d=document.documentElement.dataset;d.theme=!s.theme||(s.look!==2&&s.theme=="midnight")?"auto":s.theme;d.accent=s.accent||"lime";d.compact=!!s.compact;d.motion=s.motion!==false;d.glass=s.glass||"strong";document.documentElement.style.setProperty("--type",+s.textSize||1)}catch(e){}`;
 
 // ---------- playlists ----------
 

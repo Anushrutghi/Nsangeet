@@ -11,6 +11,7 @@
   --glass: rgb(16 21 37 / 0.72);
   --edge: rgb(255 255 255 / 0.1);
   --accent: #a3f536;
+  --accent-ink: var(--accent);
   --on-accent: #080b14;
   --radius: 12px;
   --panel: 24px;
@@ -41,7 +42,8 @@
   --surface: #f3f4f7;
   --surface-2: #e7e9ee;
   --line: #d9dce3;
-  --text: #080b14;
+  --text: #000;
+  --accent-ink: color-mix(in srgb, var(--accent) 50%, #000);
   --dim: #5b6270;
   --glass: rgb(250 251 253 / 0.72);
   --edge: rgb(8 11 20 / 0.1);
@@ -53,7 +55,8 @@
     --surface: #f3f4f7;
     --surface-2: #e7e9ee;
     --line: #d9dce3;
-    --text: #080b14;
+    --text: #000;
+  --accent-ink: color-mix(in srgb, var(--accent) 50%, #000);
     --dim: #5b6270;
     --glass: rgb(250 251 253 / 0.72);
     --edge: rgb(8 11 20 / 0.1);
@@ -62,6 +65,7 @@
 }
 [data-accent="mono"] {
   --accent: var(--text);
+  --accent-ink: var(--text);
   --on-accent: var(--bg);
 }
 [data-compact="true"] {
@@ -170,7 +174,7 @@ h2 {
   color: var(--text);
 }
 .nav a.on svg {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .wide-only {
   display: none !important;
@@ -188,7 +192,7 @@ h2 {
   transition: color 0.15s;
 }
 .icon-btn.on {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .pill,
 .chip {
@@ -330,7 +334,7 @@ h2 {
 .now .card-title,
 .now .row-title {
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .row-sub svg {
   display: inline;
@@ -446,7 +450,7 @@ h2 {
   width: 60px;
   height: 60px;
   background: var(--surface-2);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .tile-ic .art,
 .tile-ic .mosaic {
@@ -929,7 +933,7 @@ button.searchbar {
   color: var(--text);
 }
 .transport.large .icon-btn.on {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .pane {
   display: none;
@@ -1092,7 +1096,7 @@ button.searchbar {
   aspect-ratio: 1;
   border-radius: var(--radius);
   background: var(--surface);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .sortable,
 .search-kinds + .list {
@@ -1251,6 +1255,9 @@ select.chip {
   width: 220px;
 }
 .segments {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   display: flex;
   padding: 3px;
   border-radius: 99px;
@@ -1499,7 +1506,7 @@ select.chip {
   inset: 0;
   display: grid;
   place-items: center;
-  background: #080b14;
+  background: var(--bg);
   animation: leave 0.24s linear 1.32s forwards;
 }
 .opening > * {
@@ -1535,7 +1542,7 @@ select.chip {
 }
 .opening p {
   margin: 216px 0 0;
-  color: #fff;
+  color: var(--text);
   font-size: calc(30px * var(--type));
   font-weight: 700;
   letter-spacing: 3px;

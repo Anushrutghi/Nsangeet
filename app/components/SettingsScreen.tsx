@@ -214,10 +214,10 @@ export default function SettingsScreen({ user }: { user: UserData }) {
             label="Theme"
             value={s.theme}
             options={[
+              ["auto", "Device"],
               ["midnight", "Midnight"],
               ["black", "Black"],
               ["white", "White"],
-              ["auto", "Auto"],
             ]}
             onChange={(theme) => setSettings({ theme })}
           />
