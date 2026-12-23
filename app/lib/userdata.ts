@@ -2,6 +2,7 @@
 // localStorage and exposed as an external store, so the server render (empty)
 // and the browser hydrate cleanly.
 
+import { isColor, LOGO, logoInk, logoQuery, logoSvg } from "./logo";
 import { TRACK_BY_ID, type Track } from "./catalog";
 import type { Named } from "./match";
 
@@ -29,7 +30,16 @@ export type Play = { id: string; at: number };
 export type Settings = {
   name: string;
   theme: "midnight" | "black" | "white" | "auto";
+  /** 2: chosen since WUBZ follows the device. Before that "midnight" was everyone's start, not a choice. */
+  look: number;
   accent: "lime" | "violet" | "sky" | "mono";
+  /** The logo's two colors, as #rrggbb: top left and bottom right. */
+  logoFrom: string;
+  logoTo: string;
+  /** How see-through the bars and menus are. */
+  glass: "off" | "light" | "strong";
+  /** 1 is normal. */
+  textSize: number;
   compact: boolean;
   motion: boolean;
   /** Seconds one song blends into the next; 0 is off. */
@@ -40,12 +50,20 @@ export type Settings = {
   speed: number;
   history: boolean;
   shortcuts: boolean;
+  /** About how long Remix stays with a song. */
+  remixSeconds: number;
+  dropSounds: boolean;
 };
 
 export const DEFAULTS: Settings = {
   name: "",
-  theme: "midnight",
+  theme: "auto",
+  look: 2,
   accent: "lime",
+  logoFrom: LOGO.from,
+  logoTo: LOGO.to,
+  glass: "strong",
+  textSize: 1,
   compact: false,
   motion: true,
   crossfade: 8,
@@ -54,6 +72,8 @@ export const DEFAULTS: Settings = {
   speed: 1,
   history: true,
   shortcuts: true,
+  remixSeconds: 45,
+  dropSounds: true,
 };
 
 export type UserData = {
@@ -106,6 +126,11 @@ function read(raw: unknown): UserData {
   const given = (d.settings ?? {}) as Record<string, unknown>;
   const settings = { ...DEFAULTS } as Record<string, unknown>;
   for (const [k, v] of Object.entries(DEFAULTS)) if (typeof given[k] === typeof v) settings[k] = given[k];
+  for (const k of ["logoFrom", "logoTo"] as const) if (!isColor(settings[k])) settings[k] = DEFAULTS[k];
+  if (given.look !== 2) {
+    settings.look = 2;
+    if (settings.theme === "midnight") settings.theme = "auto";
+  }
   return {
     likes: strings(d.likes),
     recents: strings(d.recents),
@@ -235,14 +260,46 @@ export function setSettings(patch: Partial<Settings>) {
   applyLook();
 }
 
+/** The icons that the browser and the phone's home screen take from the page, in the logo's colors. */
+function paintIcons(from: string, to: string) {
+  const own = from !== DEFAULTS.logoFrom || to !== DEFAULTS.logoTo;
+  const colors = logoQuery(from, to);
+  const icons = {
+    icon: `data:image/svg+xml,${encodeURIComponent(logoSvg(from, to))}`,
+    "apple-touch-icon": `/logo.png?${colors}&size=180&shape=full`,
+    manifest: `/app.webmanifest?${colors}`,
+  };
+  for (const [rel, href] of Object.entries(icons))
+    for (const link of document.querySelectorAll<HTMLLinkElement>(`link[rel="${rel}"]`)) {
+      link.dataset.first ??= link.getAttribute("href") ?? "";
+      const next = own ? href : link.dataset.first;
+      if (link.getAttribute("href") !== next) link.setAttribute("href", next);
+    }
+}
+
+let watching: MutationObserver | undefined;
+
 /** Puts the look on <html>, where the CSS reads it. */
 export function applyLook() {
-  const { theme, accent, compact, motion } = userStore.get().settings;
-  Object.assign(document.documentElement.dataset, { theme, accent, compact, motion });
+  const { theme, accent, glass, textSize, compact, motion, logoFrom, logoTo } = userStore.get().settings;
+  Object.assign(document.documentElement.dataset, { theme, accent, glass, compact, motion });
+  const { style } = document.documentElement;
+  style.setProperty("--type", `${textSize}`);
+  style.setProperty("--logo-from", logoFrom);
+  style.setProperty("--logo-to", logoTo);
+  style.setProperty("--logo-ink", logoInk(logoFrom, logoTo));
+  paintIcons(logoFrom, logoTo);
+  // Next.js may add the page's own icons again a moment later.
+  if (watching) return;
+  watching = new MutationObserver(() => {
+    const { logoFrom, logoTo } = userStore.get().settings;
+    paintIcons(logoFrom, logoTo);
+  });
+  watching.observe(document.head, { childList: true });
 }
 
 /** The same, before the first paint, so the page never flashes. */
-export const LOOK_SCRIPT = `try{var s=(JSON.parse(localStorage.getItem("${USER_KEY}"))||{}).settings||{},d=document.documentElement.dataset;d.theme=s.theme||"midnight";d.accent=s.accent||"lime";d.compact=!!s.compact;d.motion=s.motion!==false}catch(e){}`;
+export const LOOK_SCRIPT = `try{var s=(JSON.parse(localStorage.getItem("${USER_KEY}"))||{}).settings||{},d=document.documentElement.dataset;d.theme=!s.theme||(s.look!==2&&s.theme=="midnight")?"auto":s.theme;d.accent=s.accent||"lime";d.compact=!!s.compact;d.motion=s.motion!==false;d.glass=s.glass||"strong";var y=document.documentElement.style,f=s.logoFrom||"${DEFAULTS.logoFrom}",t=s.logoTo||"${DEFAULTS.logoTo}",l=function(h){var n=parseInt(h.slice(1),16);return(n>>16)*.3+(n>>8&255)*.59+(n&255)*.11};y.setProperty("--type",+s.textSize||1);y.setProperty("--logo-from",f);y.setProperty("--logo-to",t);y.setProperty("--logo-ink",l(f)+l(t)>340?"#080b14":"#ffffff")}catch(e){}`;
 
 // ---------- playlists ----------
 

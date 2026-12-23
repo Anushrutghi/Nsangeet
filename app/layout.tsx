@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { DM_Sans, Mukta } from "next/font/google";
 import ServiceWorkerRegister from "./components/ServiceWorkerRegister";
 import { LOOK_SCRIPT } from "./lib/userdata";
@@ -76,9 +76,15 @@ export const metadata: Metadata = {
     title: "WUBZ",
   },
   other: {
-    "theme-color": "#080b14",
     author: "Anushrut Ghimire",
   },
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#080b14" },
+  ],
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -88,7 +94,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     // dev-only hydration warning that is not an app bug.
     <html
       lang="ne"
-      data-theme="midnight"
+      data-theme="auto"
       data-accent="lime"
       suppressHydrationWarning
       className={`${dmSans.variable} ${mukta.variable}`}

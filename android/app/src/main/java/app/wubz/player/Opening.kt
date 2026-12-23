@@ -21,8 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -32,19 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
-
-/** A bar of the logo in the units of public/brand/wubz-mark.svg, and how far each beat moves it. */
-private class Bar(val x: Float, val length: Float, val beats: List<Float>)
-
-private val BARS = listOf(
-    Bar(104f, 90f, listOf(100f, 40f)),
-    Bar(150f, 210f, listOf(-90f, 70f)),
-    Bar(196f, 300f, listOf(-130f, -110f)),
-    Bar(242f, 160f, listOf(140f, 90f)),
-    Bar(288f, 300f, listOf(-130f, -110f)),
-    Bar(334f, 210f, listOf(-90f, 70f)),
-    Bar(380f, 90f, listOf(100f, 40f)),
-)
 
 // Milliseconds. The website's opening (app/globals.css) uses the same numbers.
 private val BEATS = listOf(620f, 940f)
@@ -71,7 +56,7 @@ private fun hit(now: Float, start: Float): Float {
  * the phone's own start screen (drawable/splash.xml). A tap skips it.
  */
 @Composable
-fun Opening(onDone: () -> Unit) {
+fun Opening(look: LogoLook, onDone: () -> Unit) {
     val clock = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         clock.animateTo(END, tween(END.toInt(), easing = LinearEasing))
@@ -79,20 +64,19 @@ fun Opening(onDone: () -> Unit) {
     }
     Box(
         Modifier.fillMaxSize().graphicsLayer { alpha = 1f - part(clock.value, LEAVE, END - LEAVE) }
-            .background(Color(0xFF080B14)).pointerInput(Unit) { detectTapGestures { onDone() } },
+            .background(Wubz.Background).pointerInput(Unit) { detectTapGestures { onDone() } },
         Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val now = clock.value
             val side = 112.dp.toPx()
-            val unit = side / 512f
-            val corner = 112f * unit
-            BEATS.forEachIndexed { i, start ->
+            val corner = 112f * side / 512f
+            for (start in BEATS) {
                 val p = part(now, start, 560f, Out)
                 if (p > 0f && p < 1f) {
                     val wide = side * (1f + p * 1.1f)
                     drawRoundRect(
-                        if (i == 0) Color(0xFFFF8A3D) else Color(0xFFE8284F), Offset(center.x - wide / 2, center.y - wide / 2), Size(wide, wide),
+                        look.ring, Offset(center.x - wide / 2, center.y - wide / 2), Size(wide, wide),
                         CornerRadius(corner * wide / side), alpha = (1f - p) * 0.7f, style = Stroke(2.dp.toPx()),
                     )
                 }
@@ -100,16 +84,10 @@ fun Opening(onDone: () -> Unit) {
             val grow = 1f + 0.07f * BEATS.maxOf { hit(now, it) } + 0.25f * part(now, LEAVE, END - LEAVE)
             scale(grow, center) {
                 translate(center.x - side / 2, center.y - side / 2) {
-                    drawRoundRect(
-                        Brush.linearGradient(listOf(Color(0xFFFF8A3D), Color(0xFFE8284F)), Offset.Zero, Offset(side, side)),
-                        size = Size(side, side), cornerRadius = CornerRadius(corner),
-                    )
-                    BARS.forEachIndexed { i, bar ->
+                    drawLogo(side, look) { i, bar ->
                         val fall = part(now, 80f + abs(i - 3) * 40f, 420f, Drop)
-                        val h = bar.length * fall + bar.beats.indices.sumOf { (bar.beats[it] * hit(now, BEATS[it])).toDouble() }.toFloat()
-                        if (h > 0f) drawRoundRect(Color.White, Offset(bar.x * unit, 115f * unit), Size(28f * unit, h * unit), CornerRadius(14f * unit))
+                        bar.length * fall + bar.beats.indices.sumOf { (bar.beats[it] * hit(now, BEATS[it])).toDouble() }.toFloat()
                     }
-                    drawRoundRect(Color.White, Offset(78f * unit, 97f * unit), Size(356f * unit, 36f * unit), CornerRadius(18f * unit))
                 }
             }
         }
@@ -122,7 +100,7 @@ fun Opening(onDone: () -> Unit) {
                         alpha = p
                         translationY = (1f - p) * 14.dp.toPx()
                     },
-                    Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp,
+                    Wubz.Text, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp,
                 )
             }
         }

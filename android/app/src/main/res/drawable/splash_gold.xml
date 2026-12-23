@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="288dp" android:height="288dp"
+    android:viewportWidth="288" android:viewportHeight="288">
+    <!-- The first picture of Opening.kt: a 112 dp logo before its bars drop. -->
+    <group android:scaleX="0.21875" android:scaleY="0.21875" android:translateX="88" android:translateY="88">
+    <path android:pathData="M112,0h288a112,112 0 0 1 112,112v288a112,112 0 0 1 -112,112h-288a112,112 0 0 1 -112,-112v-288a112,112 0 0 1 112,-112z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="512" android:endY="512"
+                android:startColor="#FDE047" android:endColor="#F59E0B" />
+        </aapt:attr>
+    </path>
+    <group android:scaleX="1" android:scaleY="1" android:translateX="0" android:translateY="-15">
+        <path android:fillColor="#080B14" android:pathData="M96,112h320a18,18 0 0 1 18,18v0a18,18 0 0 1 -18,18h-320a18,18 0 0 1 -18,-18v-0a18,18 0 0 1 18,-18z" />
+    </group>
+    </group>
+</vector>

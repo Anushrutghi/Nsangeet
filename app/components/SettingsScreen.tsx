@@ -2,9 +2,12 @@
 
 import app from "../../public/app.json";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { getEngine, useEngine } from "../lib/engine";
 import { go } from "../lib/nav";
-import { backup, clearHistory, clearSearches, restore, setSettings, type Settings, type UserData } from "../lib/userdata";
+import { backup, clearHistory, clearSearches, DEFAULTS, restore, setSettings, type Settings, type UserData } from "../lib/userdata";
+import Logo from "./Logo";
+import Opening from "./Opening";
 import { Dialog, toast } from "./ui";
 
 export function Row({ title, note, children }: { title: string; note?: string; children?: React.ReactNode }) {
@@ -43,6 +46,27 @@ export function Choice<T extends string | number>({ label, value, options, onCha
   );
 }
 
+/** A slider that shows its value. */
+export function Amount({ label, value, min, max, step, shown, onChange }: { label: string; value: number; min: number; max: number; step: number; shown: string; onChange: (v: number) => void }) {
+  return (
+    <div className="amount">
+      <input
+        type="range"
+        className="slider"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        style={{ "--pct": `${((value - min) / (max - min)) * 100}%` } as React.CSSProperties}
+        aria-label={label}
+        aria-valuetext={shown}
+        onChange={(e) => onChange(+e.target.value)}
+      />
+      <output>{shown}</output>
+    </div>
+  );
+}
+
 export function SleepChoice() {
   const { sleepAt } = useEngine();
   const [now, setNow] = useState(0);
@@ -62,7 +86,7 @@ export function SleepChoice() {
         <button type="button" className={sleepAt ? "" : "on"} aria-pressed={!sleepAt} onClick={() => getEngine().setSleep(null)}>
           Off
         </button>
-        {[15, 30, 60].map((m) => (
+        {[15, 30, 60, 90].map((m) => (
           <button key={m} type="button" onClick={() => getEngine().setSleep(m)}>
             {m} min
           </button>
@@ -88,20 +112,21 @@ export function SpeedChoice({ value, onChange = (speed) => setSettings({ speed }
   );
 }
 
+/** Any speed, in small steps. */
+export function SpeedAmount({ value, onChange }: { value: number; onChange: (speed: number) => void }) {
+  return (
+    <Row title="Speed" note="The pitch stays the same">
+      <Amount label="Speed" value={value} min={0.5} max={2} step={0.05} shown={`${value.toFixed(2)}×`} onChange={onChange} />
+    </Row>
+  );
+}
+
+export const REMIX_LENGTHS = [30, 45, 60, 90];
+
 export function CrossfadeChoice({ value }: { value: number }) {
   return (
     <Row title="Crossfade" note="Blends the end of a song into the next">
-      <Choice
-        label="Crossfade"
-        value={value}
-        options={[
-          [0, "Off"],
-          [4, "4 s"],
-          [8, "8 s"],
-          [12, "12 s"],
-        ]}
-        onChange={(crossfade) => setSettings({ crossfade })}
-      />
+      <Amount label="Crossfade" value={value} min={0} max={12} step={1} shown={value ? `${value} s` : "Off"} onChange={(crossfade) => setSettings({ crossfade })} />
     </Row>
   );
 }
@@ -123,6 +148,53 @@ const ACCENTS: [Settings["accent"], string][] = [
   ["sky", "Sky"],
   ["mono", "Plain"],
 ];
+
+const LOGOS: [string, string, string][] = [
+  ["Silver", DEFAULTS.logoFrom, DEFAULTS.logoTo],
+  ["Sunset", "#ff8a3d", "#e8284f"],
+  ["Lime", "#a3f536", "#16a34a"],
+  ["Violet", "#a78bfa", "#6d28d9"],
+  ["Sky", "#38bdf8", "#1d4ed8"],
+  ["Pink", "#f472b6", "#be185d"],
+  ["Gold", "#fde047", "#f59e0b"],
+  ["Black", "#3f3f46", "#09090b"],
+];
+
+/** The logo's colors: ready ones, or any two. They show at once, and stay until they are changed. */
+function LogoChoice({ from, to }: { from: string; to: string }) {
+  const [shows, setShows] = useState(0);
+  return (
+    <>
+      <Row title="Logo color" note="Also colors the opening. Stays until you change it">
+        <div className="swatches logos" role="group" aria-label="Logo color">
+          {LOGOS.map(([label, a, b]) => (
+            <button
+              key={label}
+              type="button"
+              className="swatch"
+              style={{ background: `linear-gradient(135deg, ${a}, ${b})` }}
+              aria-label={label}
+              title={label}
+              aria-pressed={a === from && b === to}
+              onClick={() => setSettings({ logoFrom: a, logoTo: b })}
+            />
+          ))}
+        </div>
+      </Row>
+      <Row title="Your own logo colors" note="Pick any two">
+        <div className="own-logo">
+          <Logo size={48} />
+          <input type="color" value={from} aria-label="First logo color" onChange={(e) => setSettings({ logoFrom: e.target.value })} />
+          <input type="color" value={to} aria-label="Second logo color" onChange={(e) => setSettings({ logoTo: e.target.value })} />
+          <button type="button" className="chip" onClick={() => setShows(shows + 1)}>
+            Play opening
+          </button>
+        </div>
+      </Row>
+      {shows > 0 && createPortal(<Opening key={shows} />, document.body)}
+    </>
+  );
+}
 
 export default function SettingsScreen({ user }: { user: UserData }) {
   const s = user.settings;
@@ -162,6 +234,10 @@ export default function SettingsScreen({ user }: { user: UserData }) {
         <Switch title="Autoplay" note="Keeps going with similar songs when a list ends" on={s.autoplay} onChange={(autoplay) => setSettings({ autoplay })} />
         <SpeedChoice value={s.speed} />
         <SleepChoice />
+        <Row title="Remix: time per song">
+          <Choice label="Remix: time per song" value={s.remixSeconds} options={REMIX_LENGTHS.map((n) => [n, `${n} s`])} onChange={(remixSeconds) => setSettings({ remixSeconds })} />
+        </Row>
+        <Switch title="Remix: drop sounds" on={s.dropSounds} onChange={(dropSounds) => setSettings({ dropSounds })} />
       </section>
 
       <section>
@@ -178,7 +254,7 @@ export default function SettingsScreen({ user }: { user: UserData }) {
             onChange={(e) => setSettings({ volume: +e.target.value / 100 })}
           />
         </Row>
-        <Row title="Equalizer and sound quality" note="In the Android app only. On the website, YouTube’s player chooses the quality and doesn’t let a website change its sound." />
+        <Row title="Equalizer, effects and sound quality" note="In the Android app only. On the website, YouTube’s player chooses the quality and doesn’t let a website change its sound." />
       </section>
 
       <section>
@@ -188,10 +264,10 @@ export default function SettingsScreen({ user }: { user: UserData }) {
             label="Theme"
             value={s.theme}
             options={[
+              ["auto", "Device"],
               ["midnight", "Midnight"],
               ["black", "Black"],
               ["white", "White"],
-              ["auto", "Auto"],
             ]}
             onChange={(theme) => setSettings({ theme })}
           />
@@ -202,6 +278,32 @@ export default function SettingsScreen({ user }: { user: UserData }) {
               <button key={id} type="button" className={`swatch ${id}`} aria-label={label} title={label} aria-pressed={s.accent === id} onClick={() => setSettings({ accent: id })} />
             ))}
           </div>
+        </Row>
+        <LogoChoice from={s.logoFrom} to={s.logoTo} />
+        <Row title="Glass" note="How see-through the bars and menus are">
+          <Choice
+            label="Glass"
+            value={s.glass}
+            options={[
+              ["off", "Off"],
+              ["light", "Light"],
+              ["strong", "Strong"],
+            ]}
+            onChange={(glass) => setSettings({ glass })}
+          />
+        </Row>
+        <Row title="Text size">
+          <Choice
+            label="Text size"
+            value={s.textSize}
+            options={[
+              [0.9, "Small"],
+              [1, "Normal"],
+              [1.15, "Large"],
+              [1.3, "Largest"],
+            ]}
+            onChange={(textSize) => setSettings({ textSize })}
+          />
         </Row>
         <Switch title="Compact lists" note="Fits more songs on the screen" on={s.compact} onChange={(compact) => setSettings({ compact })} />
         <Switch title="Animations" on={s.motion} onChange={(motion) => setSettings({ motion })} />

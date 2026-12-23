@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useContext, useMemo, useState, useSyncExternalStore } from "react";
+import { memo, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   ARTISTS,
   CATALOG,
@@ -18,6 +18,7 @@ import { go } from "../lib/nav";
 import { madeForYou, radio } from "../lib/similar";
 import { createPlaylist, deletePlaylist, editPlaylist, toggleLike, tracksOf, type Playlist, type UserData } from "../lib/userdata";
 import { BackIcon, ClockIcon, HeartIcon, ImportIcon, PlayIcon, PlusIcon, RadioIcon, SearchNavIcon, SettingsIcon, ShareIcon, TrashIcon } from "./icons";
+import { loadShelves, type Shelf } from "../lib/shelves";
 import { rowsOf, updateFromSpotify } from "../lib/importer";
 import { ImportMissing, ImportProgress, PendingRow } from "./ImportStatus";
 import { Art, Dialog, NameForm, NowCtx, PlayRow, SectionHead, SortableRows, TrackCard, TrackRow, seeded, share, toast, useActions } from "./ui";
@@ -92,7 +93,7 @@ export function ListCard({ list }: { list: AnyList }) {
   );
 }
 
-const Back = ({ to = "/library" }: { to?: string }) => (
+export const Back = ({ to = "/library" }: { to?: string }) => (
   <button type="button" className="icon-btn back" aria-label="Back" onClick={() => (history.length > 1 ? history.back() : go(to))}>
     <BackIcon />
   </button>
@@ -223,6 +224,14 @@ const FRESH = seeded(CATALOG, 99).slice(0, 24);
 export const Discover = memo(function Discover({ recents }: { recents: string[] }) {
   const a = useActions();
   const last = tracksOf(recents)[0] as Track | undefined;
+  const [shelves, setShelves] = useState<Shelf[]>([]);
+  useEffect(() => {
+    let here = true;
+    loadShelves(last, (s) => here && setShelves(s));
+    return () => {
+      here = false;
+    };
+  }, [last]);
   const surprise = () => a.radio(CATALOG[Math.floor(Math.random() * CATALOG.length)]);
   return (
     <div className="screen">
@@ -240,6 +249,9 @@ export const Discover = memo(function Discover({ recents }: { recents: string[] 
       <Carousel title="Global hits" tracks={GLOBAL} />
       <Carousel title="Hidden gems" tracks={GEMS} />
       <Carousel title="DJ remixes" tracks={REMIXES} />
+      {shelves.map((s) => (
+        <Carousel key={s.title} title={s.title} tracks={s.tracks} />
+      ))}
       <ArtistStrip artists={ARTISTS.slice(0, 40)} />
     </div>
   );
@@ -264,6 +276,7 @@ export const LibraryScreen = memo(function LibraryScreen({ user }: { user: UserD
         <Tile icon={<ClockIcon />} label="Listening history" onClick={() => go("/history")} />
         <Tile icon={<PlayIcon />} label="Queue" onClick={() => go("/queue")} />
         <Tile icon={<ImportIcon />} label="Import playlist" onClick={() => go("/import/spotify")} />
+        <Tile icon={<PlusIcon />} label="Your music files" onClick={() => go("/files")} />
       </div>
       <section className="section">
         <SectionHead title="Playlists">

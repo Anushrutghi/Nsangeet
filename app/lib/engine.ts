@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 // on render timing; components subscribe via useSyncExternalStore.
 
 import { CATALOG, HITS, TRACK_BY_ID, type Track } from "./catalog";
+import { canFade, FilePlayer, getFiles, isFile } from "./files";
 import { remixSegment } from "./lyrics";
 import { radio } from "./similar";
 import { fx, unlockAudio } from "./sfx";
@@ -113,7 +114,11 @@ export class DJEngine {
     remix: { on: false, segLen: 45, fx: true, ends: [null, null], flash: 0, count: 0, source: "" },
   };
   private listeners = new Set<() => void>();
+  /** What each deck plays with now: YouTube's player, or our own for music files. */
   private players: (YTPlayer | null)[] = [null, null];
+  private youtube: (YTPlayer | null)[] = [null, null];
+  private files: (FilePlayer | null)[] = [null, null];
+  private fades = true;
   private preload = [false, false];
   private intent = [false, false]; // should this deck be playing?
   private videoIdx = [0, 0];
@@ -194,6 +199,8 @@ export class DJEngine {
   start(hosts: [HTMLElement, HTMLElement]) {
     if (this.started) return;
     this.started = true;
+    this.fades = canFade();
+    this.files = ([0, 1] as Side[]).map((d) => new FilePlayer((s) => this.onState(d, s), () => this.onError(d)));
     userStore.get(); // makes saved songs from outside the catalog known
     this.restore();
     this.connect(hosts, 0);
@@ -270,6 +277,8 @@ export class DJEngine {
 
   private armKeepAlive() {
     try {
+      // A music file keeps the page going by itself, and must be what the lock screen controls.
+      if (isFile(this.state.decks[this.live()].track)) return this.keepAlive?.pause();
       if (!this.keepAlive) {
         const a = new Audio(this.silentWav());
         a.loop = true;
@@ -323,15 +332,18 @@ export class DJEngine {
       },
       events: {
         onReady: (e) => {
+          this.youtube[d] = e.target;
+          if (this.youtube[0] && this.youtube[1]) this.set({ ready: true });
+          if (isFile(this.state.decks[d].track)) return;
           this.players[d] = e.target;
           const p = this.pending[d];
           this.pending[d] = null;
           if (p) this.startVideo(d, p.track.videoIds[0], p.play, p.at);
           this.applyVolumes();
-          if (this.players[0] && this.players[1]) this.set({ ready: true });
         },
-        onStateChange: (e) => this.onState(d, e.data),
-        onError: (e: { data?: number }) => this.onError(d, e?.data),
+        // While a file plays on this deck, YouTube's player only stands by.
+        onStateChange: (e) => !isFile(this.state.decks[d].track) && this.onState(d, e.data),
+        onError: (e: { data?: number }) => !isFile(this.state.decks[d].track) && this.onError(d, e?.data),
       },
     });
   }
@@ -381,12 +393,28 @@ export class DJEngine {
       playing: false,
       buffering: true,
     });
+    this.usePlayer(d, track);
     if (!this.players[d]) {
       this.pending[d] = { track, play, at: opts.at ?? 0 };
       this.intent[d] = play;
       return;
     }
     this.startVideo(d, track.videoIds[0], play, opts.at ?? 0);
+  }
+
+  /** Gives the deck the player this song needs, and quiets the other one. */
+  private usePlayer(d: Side, track: Track) {
+    const next = isFile(track) ? this.files[d] : this.youtube[d];
+    if (next === this.players[d]) return;
+    try {
+      if (isFile(track)) this.youtube[d]?.pauseVideo();
+      else this.files[d]?.stopVideo();
+    } catch {}
+    if (isFile(track)) this.pending[d] = null;
+    this.players[d] = next;
+    try {
+      next?.setPlaybackRate(this.state.decks[d].rate);
+    } catch {}
   }
 
   play(d: Side) {
@@ -749,7 +777,9 @@ export class DJEngine {
     // Going forward past the end of the list: more like it, or stop.
     if (idx === list.length - 1 && from && this.state.repeat !== "all" && this.lastDir > 0) {
       if (!this.state.autoplay) return null;
-      this.context = [from, ...radio(from)];
+      // After files come more files: YouTube couldn't start behind a locked screen.
+      this.context = isFile(from) ? [from, ...getFiles().filter((t) => t.id !== from.id)] : [from, ...radio(from)];
+      if (this.context.length === 1) return null;
       return this.context[1] ?? null;
     }
     for (let k = 1; k <= list.length; k++) {
@@ -893,6 +923,8 @@ export class DJEngine {
       this.set({ needsGesture: false });
     } else if (s === YT_STATE.PAUSED) {
       if (this.preload[d]) return;
+      // For a file it was the listener: a call, or headphones that were pulled out.
+      if (isFile(this.state.decks[d].track)) this.intent[d] = false;
       if (this.intent[d]) {
         // We didn't ask for this pause — the browser did (backgrounded tab,
         // screen lock, audio focus). Try to keep the music going.
@@ -1033,6 +1065,8 @@ export class DJEngine {
       if (remaining < 0.8) this.seek(live, 0);
       return;
     }
+    // An iPhone can't fade: the next song starts when this one ends, also behind a locked screen.
+    if (isFile(L.track) && !this.fades) return;
     const other: Side = live === 0 ? 1 : 0;
     const O = this.state.decks[other];
     // Warm the next track on the idle deck well before the mix point.

@@ -148,6 +148,16 @@ export function parseList(text: string): Named[] {
     });
 }
 
+const CLUTTER = /\s*[([][^)\]]*\b(official|lyrics?|audio|video|visuali[sz]er|4k|hd|mv)\b[^)\]]*[)\]]|\s+[-|]?\s*official (music )?(video|audio)\s*$/gi;
+
+/** "The Weeknd - Starboy (Official Video)" → Starboy, The Weeknd. The Android app does the same. */
+export function tidyTitle(title: string, channel: string): Named {
+  const from = channel.replace(/ - Topic$/, "").trim();
+  const clean = title.replace(CLUTTER, "").split(/ \|\|? /)[0].replace(/^[ |-]+|[ |-]+$/g, "") || title;
+  const [artist, ...rest] = clean.split(" - ");
+  return rest.length && from && artist.toLowerCase().includes(from.toLowerCase()) ? { title: rest.join(" - ").trim(), artist: artist.trim() } : { title: clean, artist: from };
+}
+
 /** The video in a YouTube link, or null. */
 export function youtubeId(text: string): string | null {
   let u: URL;

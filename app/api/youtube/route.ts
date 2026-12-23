@@ -3,6 +3,7 @@
 //   ?q=words   search videos: with YOUTUBE_API_KEY if there is one, else the way
 //              YouTube's own website searches (unofficial, needs no key)
 //   ?id=video  details of one video
+//   ?chart=…  one of YouTube's own charts, from CHARTS below
 //   &bulk      part of a playlist import: spares the key's small daily limit
 
 import type { Video } from "../../lib/match";
@@ -15,8 +16,13 @@ const asking = new Map<string, Promise<Video[]>>();
 
 // The hosting network keeps good answers for everyone, so a song that anyone looked
 // for this week costs YouTube nothing. "Nothing found" is asked again sooner.
-const answer = (videos: Video[]) =>
-  Response.json({ videos }, { headers: { "Cache-Control": `public, max-age=3600, s-maxage=${videos.length ? 604800 : 3600}` } });
+const answer = (videos: Video[], days = 7) =>
+  Response.json({ videos }, { headers: { "Cache-Control": `public, max-age=3600, s-maxage=${videos.length ? days * 86400 : 3600}` } });
+
+const CHARTS: Record<string, string> = {
+  india: "PL4fGSI1pDJn4pTWyM3t61lOyZ6_4jcNOw",
+  world: "PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i",
+};
 
 // Enough for one person importing a playlist, not for a script draining the server.
 const LIMIT = 240;
@@ -63,20 +69,19 @@ let nextTurn = 0;
 let restUntil = 0;
 class Busy extends Error {}
 
-async function searchOpen(q: string): Promise<Video[]> {
+async function open(path: "search" | "browse", body: object): Promise<unknown> {
   if (Date.now() < restUntil) throw new Busy();
   const turn = Math.max(Date.now(), nextTurn);
   if (turn - Date.now() > 15_000) throw new Busy(); // a long line: come back later
   nextTurn = turn + GAP;
   await new Promise((r) => setTimeout(r, turn - Date.now()));
   if (Date.now() < restUntil) throw new Busy();
-  const res = await fetch("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", {
+  const res = await fetch(`https://www.youtube.com/youtubei/v1/${path}?prettyPrint=false`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       context: { client: { clientName: "WEB", clientVersion: "2.20261201.00.00", hl: "en" } },
-      query: q,
-      params: "EgIQAQ==", // videos only
+      ...body,
     }),
     signal: AbortSignal.timeout(8000),
   });
@@ -85,8 +90,44 @@ async function searchOpen(q: string): Promise<Video[]> {
     throw new Busy();
   }
   if (!res.ok) throw new Error(`YouTube ${res.status}`);
+  return res.json();
+}
+
+type Lockup = {
+  contentId?: string;
+  metadata?: {
+    lockupMetadataViewModel?: {
+      title?: { content?: string };
+      metadata?: { contentMetadataViewModel?: { metadataRows?: { metadataParts?: { text?: { content?: string } }[] }[] } };
+    };
+  };
+  contentImage?: unknown;
+};
+function* find(o: unknown, name: string): Generator<unknown> {
+  if (!o || typeof o !== "object") return;
+  for (const [k, v] of Object.entries(o))
+    if (k === name) yield v;
+    else yield* find(v, name);
+}
+
+async function chart(name: string): Promise<Video[]> {
+  const page = await open("browse", { browseId: `VL${CHARTS[name]}` });
+  const videos = ([...find(page, "lockupViewModel")] as Lockup[]).flatMap((v) => {
+    const about = v.metadata?.lockupMetadataViewModel;
+    const title = about?.title?.content;
+    const badge = [...find(v.contentImage, "thumbnailBadgeViewModel")][0] as { text?: string } | undefined;
+    if (!title || !/^[\w-]{11}$/.test(v.contentId ?? "")) return [];
+    const channel = about?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text?.content ?? "";
+    return [{ id: v.contentId!, title, channel, duration: clock(badge?.text) }];
+  });
+  if (!videos.length) throw new Error("No chart");
+  return videos.slice(0, 40);
+}
+
+async function searchOpen(q: string): Promise<Video[]> {
+  const found = await open("search", { query: q, params: "EgIQAQ==" }); // videos only
   const line = (r?: Runs) => (r?.runs ?? []).map((x) => x.text).join("");
-  return [...renderers(await res.json())]
+  return [...renderers(found)]
     .filter((v) => /^[\w-]{11}$/.test(v.videoId) && v.lengthText) // no length: a live stream
     .slice(0, 20)
     .map((v) => ({ id: v.videoId, title: line(v.title), channel: line(v.ownerText), duration: clock(v.lengthText?.simpleText) }));
@@ -142,18 +183,20 @@ export async function GET(request: Request) {
   const p = new URL(request.url).searchParams;
 
   const id = p.get("id");
+  const top = p.get("chart");
   const q = (p.get("q") ?? "").trim().replace(/\s+/g, " ").toLowerCase().slice(0, 100);
-  if (id ? !/^[\w-]{11}$/.test(id) : q.length < 2) return fail("bad-request", 400);
+  if (top ? !Object.hasOwn(CHARTS, top) : id ? !/^[\w-]{11}$/.test(id) : q.length < 2) return fail("bad-request", 400);
 
-  const at = id ? `id:${id}` : `q:${q}`;
+  const days = top ? 1 : 7; // charts change every day
+  const at = top ? `chart:${top}` : id ? `id:${id}` : `q:${q}`;
   const hit = cache.get(at);
-  if (hit && Date.now() - hit.at < DAY) return answer(hit.videos);
+  if (hit && Date.now() - hit.at < DAY) return answer(hit.videos, days);
   if (tooMany(request.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "local")) return fail("slow-down", 429);
 
   try {
     let job = asking.get(at);
     if (!job) {
-      job = id ? one(id) : search(q, p.has("bulk"));
+      job = top ? chart(top) : id ? one(id) : search(q, p.has("bulk"));
       asking.set(at, job);
       const done = () => asking.delete(at);
       job.then(done, done);
@@ -161,7 +204,7 @@ export async function GET(request: Request) {
     const videos = await job;
     if (cache.size > 2000) cache.clear();
     cache.set(at, { at: Date.now(), videos });
-    return answer(videos);
+    return answer(videos, days);
   } catch (e) {
     return e instanceof Busy ? fail("busy", 503, Math.max(20, Math.ceil((restUntil - Date.now()) / 1000))) : fail("unreachable", 502);
   }

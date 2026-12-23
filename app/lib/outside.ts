@@ -1,7 +1,7 @@
 // Music from outside the catalog: YouTube videos and Spotify playlists.
 
 import { TRACK_BY_ID, type Track } from "./catalog";
-import { pickVideos, type Named, type Video } from "./match";
+import { pickVideos, tidyTitle, type Named, type Video } from "./match";
 import { registerTracks } from "./userdata";
 
 // ---------- YouTube ----------
@@ -13,8 +13,7 @@ export const fromYouTube = (t: Track) => t.id.startsWith("yt-");
 
 const toTrack = (v: Video): Track => ({
   id: `yt-${v.id}`,
-  title: v.title,
-  artist: v.channel.replace(/ - Topic$/, ""),
+  ...tidyTitle(v.title, v.channel),
   lang: "en",
   videoIds: [v.id],
   duration: v.duration,
@@ -34,7 +33,7 @@ const asked = new Map<string, Answer>();
 async function ask(params: Record<string, string>, signal?: AbortSignal): Promise<Answer> {
   // Written the same way every time, so the same search is answered from a cache.
   if (params.q) params = { ...params, q: params.q.trim().replace(/\s+/g, " ").toLowerCase().slice(0, 100) };
-  const key = params.id ? `id:${params.id}` : `q:${params.q}`;
+  const key = params.chart ? `chart:${params.chart}` : params.id ? `id:${params.id}` : `q:${params.q}`;
   const before = asked.get(key);
   if (before) return before;
   try {
@@ -55,6 +54,7 @@ const list = async (params: Record<string, string>, signal?: AbortSignal): Promi
   return { tracks: videos.map((v) => known(toTrack(v))), error };
 };
 export const searchYouTube = (q: string, signal?: AbortSignal) => list({ q }, signal);
+export const youtubeChart = (chart: "india" | "world") => list({ chart });
 export const lookUpVideo = (id: string, signal?: AbortSignal) => list({ id }, signal);
 
 export class SearchError extends Error {

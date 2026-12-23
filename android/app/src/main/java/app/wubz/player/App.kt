@@ -262,7 +262,7 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
                 model.message?.let { text = it }
                 Text(text, Modifier.clip(RoundedCornerShape(50)).background(Wubz.Text).padding(18.dp, 11.dp), Wubz.Background, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
-            if (showOpening) Opening { showOpening = false }
+            if (showOpening || model.playOpening) Opening(settings.logo) { showOpening = false; model.playOpening = false }
         }
     }
 }

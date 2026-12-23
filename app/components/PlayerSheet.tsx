@@ -1,8 +1,9 @@
 "use client";
 
-import { memo, useContext, useState } from "react";
+import { memo, useContext, useRef, useState } from "react";
 import { formatTime, hasArtist, thumb, type Track } from "../lib/catalog";
 import { getEngine, useEngine, type DeckState, type Repeat, type Side } from "../lib/engine";
+import { isFile } from "../lib/files";
 import { setSettings, setSound, type Playlist, type Settings, type Sound } from "../lib/userdata";
 import {
   ChevronDownIcon,
@@ -22,7 +23,7 @@ import {
 import Lyrics from "./Lyrics";
 import QueueView from "./QueueView";
 import { Mosaic, allLists } from "./screens";
-import { Choice, CrossfadeChoice, Row, SleepChoice, SpeedChoice, Switch } from "./SettingsScreen";
+import { Choice, CrossfadeChoice, Row, SleepChoice, SpeedAmount, SpeedChoice, Switch } from "./SettingsScreen";
 import { AddToPlaylist, Art, Dialog, LikesCtx, share, toast, useActions } from "./ui";
 
 /** Seek slider that follows a deck's clock without re-rendering its parent. */
@@ -57,7 +58,7 @@ export function DeckSeek({ side, active = true }: { side: Side; active?: boolean
 
 function DeckLyrics({ side, active }: { side: Side; active: boolean }) {
   const deck = useEngine(active).decks[side];
-  return <Lyrics track={deck.track} time={deck.time} videoDuration={deck.duration} playing={deck.playing} rate={deck.rate} />;
+  return <Lyrics track={deck.track} time={deck.time} videoDuration={deck.duration} playing={deck.playing} rate={deck.rate} onSeek={(t) => getEngine().seek(side, t)} />;
 }
 
 export function Volume({ value }: { value: number }) {
@@ -130,6 +131,45 @@ export function Transport({
   );
 }
 
+const FAR = 90;
+
+/** Follows a finger over the cover: sideways changes the song, down closes the player. */
+function useSwipe(onClose: () => void) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const start = useRef<{ x: number; y: number; way: "x" | "y" | null } | null>(null);
+  const end = (e: React.PointerEvent) => {
+    const s = start.current;
+    start.current = null;
+    setAt(null);
+    if (!s?.way || e.type === "pointercancel") return;
+    const by = s.way === "x" ? e.clientX - s.x : e.clientY - s.y;
+    if (s.way === "y") {
+      if (by > FAR) onClose();
+    } else if (by < -FAR) getEngine().next();
+    else if (by > FAR) getEngine().prev();
+  };
+  return {
+    at,
+    hold: {
+      onPointerDown: (e: React.PointerEvent) => {
+        if (e.button) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        start.current = { x: e.clientX, y: e.clientY, way: null };
+      },
+      onPointerMove: (e: React.PointerEvent) => {
+        const s = start.current;
+        if (!s) return;
+        const x = e.clientX - s.x;
+        const y = e.clientY - s.y;
+        if (!s.way && Math.hypot(x, y) > 8) s.way = Math.abs(x) > Math.abs(y) ? "x" : "y";
+        if (s.way) setAt(s.way === "x" ? { x, y: 0 } : { x: 0, y: Math.max(0, y) });
+      },
+      onPointerUp: end,
+      onPointerCancel: end,
+    },
+  };
+}
+
 type Pane = "none" | "next" | "lyrics" | "sound";
 type Props = {
   open: boolean;
@@ -168,7 +208,7 @@ function SoundPane({ track, side, settings, own }: { track: Track; side: Side; s
         on={!!own}
         onChange={(on) => setSound(track.id, on ? { times } : null)}
       />
-      <SpeedChoice value={own?.speed ?? settings.speed} onChange={(speed) => (own ? setSound(track.id, { speed }) : setSettings({ speed }))} />
+      <SpeedAmount value={own?.speed ?? settings.speed} onChange={(speed) => (own ? setSound(track.id, { speed }) : setSettings({ speed }))} />
       {!remix.on && (
         <>
           <Row title="Play this song" note={times > 1 ? `Time ${Math.min(played + 1, times)} of ${times}` : "How many times before the next one"}>
@@ -265,6 +305,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
   const [box, setBox] = useState<"add" | "tune" | "switch" | null>(null);
   const likes = useContext(LikesCtx);
   const a = useActions();
+  const { at, hold } = useSwipe(onClose);
   const track = deck.track;
   if (!track) return null;
   const liked = likes.has(track.id);
@@ -272,7 +313,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
   const close = () => setBox(null);
 
   return (
-    <div className={`sheet ${open ? "open" : ""} ${pane !== "none" ? "pane-open" : ""}`} inert={!open}>
+    <div className={`sheet ${open ? "open" : ""} ${pane !== "none" ? "pane-open" : ""}`} style={at?.y ? { transform: `translateY(${at.y}px)`, transition: "none" } : undefined} inert={!open}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img className="ambient" src={thumb(track)} alt="" aria-hidden="true" />
       <header className="sheet-top">
@@ -282,14 +323,18 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
         <button type="button" className="chip" onClick={() => setBox("switch")}>
           <QueueIcon size={18} /> {from}
         </button>
-        <button type="button" className={`icon-btn ${video ? "on" : ""}`} aria-label="Show video" aria-pressed={video} onClick={() => onVideo(!video)}>
+        <button type="button" className={`icon-btn ${video ? "on" : ""}`} aria-label="Show video" aria-pressed={video} disabled={isFile(deck.track)} onClick={() => onVideo(!video)}>
           <VideoIcon size={24} />
         </button>
       </header>
 
       <div className="sheet-body">
         <div className="sheet-player">
-          {video ? <div id="video-spot" className="video-spot" /> : <Art key={track.id} track={track} big className="sheet-art" />}
+          {video ? <div id="video-spot" className="video-spot" /> : (
+            <div className="sheet-swipe" style={at?.x ? { transform: `translateX(${at.x}px)` } : undefined} {...hold}>
+              <Art key={track.id} track={track} big className="sheet-art" />
+            </div>
+          )}
           <div className="now-text">
             <div>
               <h1>{track.title}</h1>
@@ -318,7 +363,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
             <button type="button" className="icon-btn" aria-label="Speed and sleep timer" onClick={() => setBox("tune")}>
               <MoonIcon />
             </button>
-            <button type="button" className="icon-btn" aria-label="Share" onClick={() => void share(track.title, `https://youtu.be/${track.videoIds[0]}`)}>
+            <button type="button" className="icon-btn" aria-label="Share" disabled={isFile(track)} onClick={() => void share(track.title, `https://youtu.be/${track.videoIds[0]}`)}>
               <ShareIcon />
             </button>
           </div>
