@@ -38,6 +38,7 @@ key as the app it replaces, so use your own permanent key if you share your vers
 commit it.
 
 The website offers the app in Settings as `public/wubz.apk`, with its version in
-`public/app.json`. The app reads that file when it opens and offers a newer version. Your own
+`public/app.json` together with its SHA-256 fingerprint (`shasum -a 256 public/wubz.apk`). The app
+reads that file when it opens, offers a newer version, and only installs a file with that fingerprint. Your own
 version should ask your own website: change `UPDATES` in `android/app/build.gradle.kts` and
 `SITE` in `AppModel.kt`.

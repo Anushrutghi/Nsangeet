@@ -15,6 +15,8 @@ export type Actions = {
   radio: (t: Track) => void;
   openArtist: (name: string) => void;
   openPlaylist: (id: string) => void;
+  /** The page about the Android app. */
+  openAndroid: () => void;
 };
 
 export const ActionsCtx = createContext<Actions | null>(null);

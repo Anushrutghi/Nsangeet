@@ -149,10 +149,10 @@ export default function SettingsScreen({ user }: { user: UserData }) {
 
       <section>
         <h2>Android app</h2>
-        <Row title="Get WUBZ for Android" note={`Keeps playing with the screen off. Version ${app.version}, 13 MB, for Android 8 or newer. When your phone asks, allow installs from your browser.`}>
-          <a className="pill primary" href="/wubz.apk" download="WUBZ.apk">
-            Download
-          </a>
+        <Row title="Get WUBZ for Android" note={`Keeps playing with the screen off. Version ${app.version}, for Android 8 or newer.`}>
+          <button type="button" className="pill primary" onClick={() => go("/android")}>
+            Get the app
+          </button>
         </Row>
       </section>
 

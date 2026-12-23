@@ -9,6 +9,7 @@ export const PAGES = [
   "/history",
   "/queue",
   "/settings",
+  "/android",
   "/import/spotify",
   "/youtube",
   "/artist",

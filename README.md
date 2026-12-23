@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://wubz.anushrut.com.np/"><b>Open WUBZ</b></a> ·
-  <a href="https://wubz.anushrut.com.np/wubz.apk"><b>Download for Android</b></a> (8 or newer)
+  <a href="https://wubz.anushrut.com.np/android"><b>Download for Android</b></a> (8 or newer)
 </p>
 
 ## What it does

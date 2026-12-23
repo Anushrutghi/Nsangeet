@@ -17,8 +17,8 @@ android {
         applicationId = "app.wubz.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.5.3"
+        versionCode = 9
+        versionName = "0.5.4"
         // Where updates come from. The update check builds an old version that asks the test computer instead.
         val old = project.hasProperty("oldVersion")
         if (old) { versionCode = 1; versionName = "0.0.1" }
@@ -78,6 +78,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.0.4")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    constraints { implementation("com.google.guava:guava:33.7.2-android") } // Media3 asks for one with a known problem
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
 
     testImplementation("junit:junit:4.13.2")

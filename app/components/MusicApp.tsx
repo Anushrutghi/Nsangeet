@@ -11,6 +11,7 @@ import { landed, morph, watchPresses } from "../lib/morph";
 import { go, usePath } from "../lib/nav";
 import { radio } from "../lib/similar";
 import { applyLook, pushRecent, setSettings, toggleLike, userStore } from "../lib/userdata";
+import AndroidScreen from "./AndroidScreen";
 import { ClockIcon, DiscoverIcon, HeartIcon, HomeIcon, ImportIcon, LibraryNavIcon, QueueIcon, RemixIcon, SearchNavIcon, SettingsIcon, VideoIcon } from "./icons";
 import ImportScreen from "./ImportScreen";
 import { fetchLyrics } from "./Lyrics";
@@ -179,6 +180,7 @@ export default function MusicApp({ path: first }: { path: string }) {
         if (ARTIST_BY_NAME.has(key)) visit(`/artist?name=${encodeURIComponent(key)}`);
       },
       openPlaylist: (id) => visit(`/playlist?id=${id}`),
+      openAndroid: () => visit("/android"),
     }),
     [engine, visit],
   );
@@ -262,6 +264,7 @@ export default function MusicApp({ path: first }: { path: string }) {
     if (page === "/liked") return <LikedScreen likes={user.likes} />;
     if (page === "/history") return <HistoryScreen user={user} />;
     if (page === "/settings") return <SettingsScreen user={user} />;
+    if (page === "/android") return <AndroidScreen />;
     if (page === "/import/spotify") return <ImportScreen key={search} url={query.get("url") ?? ""} />;
     if (page === "/youtube") return <SearchScreen youtube searches={user.searches} playlists={user.playlists} />;
     if (page === "/playlist") return <PlaylistScreen query={query} playlists={user.playlists} />;
