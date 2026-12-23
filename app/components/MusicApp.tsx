@@ -109,6 +109,7 @@ export default function MusicApp({ path: first }: { path: string }) {
   useEffect(() => engine.setCrossfade(settings.crossfade), [engine, settings.crossfade]);
   useEffect(() => engine.setAutoplay(settings.autoplay), [engine, settings.autoplay]);
   useEffect(() => engine.setVolume(settings.volume), [engine, settings.volume]);
+  useEffect(() => engine.setRemixOptions({ segLen: settings.remixSeconds, fx: settings.dropSounds }), [engine, settings.remixSeconds, settings.dropSounds]);
 
   const live = engine.live();
   const deck = s.decks[live];
@@ -331,7 +332,7 @@ export default function MusicApp({ path: first }: { path: string }) {
                   ) : to === "/search" ? (
                     <SearchScreen youtube={false} searches={user.searches} playlists={user.playlists} />
                   ) : to === "/remix" ? (
-                    <RemixScreen likes={user.likes} />
+                    <RemixScreen likes={user.likes} playlists={user.playlists} />
                   ) : (
                     <LibraryScreen user={user} />
                   )}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { matcher, parseList, pickVideos, spotifyLink, titleKey, youtubeId } from "../app/lib/match.ts";
+import { matcher, parseList, pickVideos, spotifyLink, tidyTitle, titleKey, youtubeId } from "../app/lib/match.ts";
 
 const catalog = [
   { id: "1", title: "Closer", artist: "The Chainsmokers ft. Halsey" },
@@ -62,4 +62,11 @@ test("picks the right video", () => {
   assert.equal(best({ title: "Ko Hola Tyo", artist: "Sunil Giri", seconds: 280 }, v("two", "Sunil Giri - Timi Aauchauki Bhani (Ko Hola Tyo 2)", "Sunil Giri", 288)), undefined);
   // A film song uploaded by its label, without the singer's name.
   assert.equal(best({ title: "Tum Hi Ho", artist: "Mithoon, Arijit Singh", seconds: 262 }, v("film", "Tum Hi Ho Aashiqui 2 Full Song", "T-Series", 263)), "film");
+});
+
+test("takes the clutter out of YouTube titles", () => {
+  assert.deepEqual(tidyTitle("The Weeknd - Starboy (Official Video)", "The Weeknd"), { title: "Starboy", artist: "The Weeknd" });
+  assert.deepEqual(tidyTitle("Samarpan", "Sabin Rai - Topic"), { title: "Samarpan", artist: "Sabin Rai" });
+  assert.deepEqual(tidyTitle("Maya (Live)", "X"), { title: "Maya (Live)", artist: "X" });
+  assert.deepEqual(tidyTitle("DILRUBA - Dilfek | Rito Riba | Anshul Garg", "Play DMF"), { title: "DILRUBA - Dilfek", artist: "Play DMF" });
 });

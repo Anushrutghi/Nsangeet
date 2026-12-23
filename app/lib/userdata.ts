@@ -30,6 +30,10 @@ export type Settings = {
   name: string;
   theme: "midnight" | "black" | "white" | "auto";
   accent: "lime" | "violet" | "sky" | "mono";
+  /** How see-through the bars and menus are. */
+  glass: "off" | "light" | "strong";
+  /** 1 is normal. */
+  textSize: number;
   compact: boolean;
   motion: boolean;
   /** Seconds one song blends into the next; 0 is off. */
@@ -40,12 +44,17 @@ export type Settings = {
   speed: number;
   history: boolean;
   shortcuts: boolean;
+  /** About how long Remix stays with a song. */
+  remixSeconds: number;
+  dropSounds: boolean;
 };
 
 export const DEFAULTS: Settings = {
   name: "",
   theme: "midnight",
   accent: "lime",
+  glass: "strong",
+  textSize: 1,
   compact: false,
   motion: true,
   crossfade: 8,
@@ -54,6 +63,8 @@ export const DEFAULTS: Settings = {
   speed: 1,
   history: true,
   shortcuts: true,
+  remixSeconds: 45,
+  dropSounds: true,
 };
 
 export type UserData = {
@@ -237,12 +248,13 @@ export function setSettings(patch: Partial<Settings>) {
 
 /** Puts the look on <html>, where the CSS reads it. */
 export function applyLook() {
-  const { theme, accent, compact, motion } = userStore.get().settings;
-  Object.assign(document.documentElement.dataset, { theme, accent, compact, motion });
+  const { theme, accent, glass, textSize, compact, motion } = userStore.get().settings;
+  Object.assign(document.documentElement.dataset, { theme, accent, glass, compact, motion });
+  document.documentElement.style.setProperty("--type", `${textSize}`);
 }
 
 /** The same, before the first paint, so the page never flashes. */
-export const LOOK_SCRIPT = `try{var s=(JSON.parse(localStorage.getItem("${USER_KEY}"))||{}).settings||{},d=document.documentElement.dataset;d.theme=s.theme||"midnight";d.accent=s.accent||"lime";d.compact=!!s.compact;d.motion=s.motion!==false}catch(e){}`;
+export const LOOK_SCRIPT = `try{var s=(JSON.parse(localStorage.getItem("${USER_KEY}"))||{}).settings||{},d=document.documentElement.dataset;d.theme=s.theme||"midnight";d.accent=s.accent||"lime";d.compact=!!s.compact;d.motion=s.motion!==false;d.glass=s.glass||"strong";document.documentElement.style.setProperty("--type",+s.textSize||1)}catch(e){}`;
 
 // ---------- playlists ----------
 

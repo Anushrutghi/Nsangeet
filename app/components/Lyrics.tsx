@@ -13,9 +13,11 @@ type Props = {
   videoDuration: number;
   playing: boolean;
   rate: number;
+  /** A tap on a line goes to where it is sung. */
+  onSeek: (time: number) => void;
 };
 
-function Lyrics({ track, time, videoDuration, playing, rate }: Props) {
+function Lyrics({ track, time, videoDuration, playing, rate, onSeek }: Props) {
   const [state, setState] = useState<{
     id: string;
     status: "loading" | "ok" | "missing";
@@ -23,7 +25,7 @@ function Lyrics({ track, time, videoDuration, playing, rate }: Props) {
   }>({ id: "", status: "loading", data: null });
   const [nudge, setNudge] = useState<{ id: string; v: number }>({ id: "", v: 0 });
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const activeRef = useRef<HTMLDivElement | null>(null);
+  const activeRef = useRef<HTMLButtonElement | null>(null);
   const manualRef = useRef(0);
 
   useEffect(() => {
@@ -107,13 +109,18 @@ function Lyrics({ track, time, videoDuration, playing, rate }: Props) {
         )}
         {lines && lines.length > 0 &&
           lines.map((l, i) => (
-            <div
+            <button
               key={`${current?.id}-${i}`}
+              type="button"
               ref={i === active ? activeRef : undefined}
               className={`lyric ${i === active ? "on" : i < active ? "past" : ""}`}
+              onClick={() => {
+                manualRef.current = 0;
+                onSeek(Math.max(0, l.time + offset));
+              }}
             >
               {l.text}
-            </div>
+            </button>
           ))}
         {data && !data.lines.length &&
           (data.plain || "Lyrics unavailable").split("\n").map((l, i) => (

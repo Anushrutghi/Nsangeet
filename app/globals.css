@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 :root {
+  --type: 1;
   --bg: #080b14;
   --surface: #101525;
   --surface-2: #1c2338;
@@ -73,12 +74,21 @@
   background: var(--glass);
   backdrop-filter: blur(28px) saturate(1.6);
 }
+[data-glass="light"] .glass {
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  backdrop-filter: blur(14px);
+}
+[data-glass="off"] .glass {
+  background: var(--surface);
+  backdrop-filter: none;
+}
 
 html,
 body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
+  font-size: calc(16px * var(--type));
   font-family: var(--font-dm-sans), var(--font-mukta), system-ui, sans-serif;
   overflow: hidden;
   -webkit-tap-highlight-color: transparent;
@@ -92,12 +102,12 @@ button {
   outline-offset: 2px;
 }
 h1 {
-  font-size: 28px;
+  font-size: calc(28px * var(--type));
   font-weight: 700;
   line-height: 1.2;
 }
 h2 {
-  font-size: 19px;
+  font-size: calc(19px * var(--type));
   font-weight: 700;
 }
 
@@ -153,7 +163,7 @@ h2 {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  font-size: 12px;
+  font-size: calc(12px * var(--type));
   color: var(--dim);
 }
 .nav a.on {
@@ -215,7 +225,7 @@ h2 {
 .chip {
   height: 36px;
   padding: 0 16px;
-  font-size: 14px;
+  font-size: calc(14px * var(--type));
 }
 .text-btn {
   padding: 10px 0;
@@ -308,13 +318,13 @@ h2 {
 }
 .card-title,
 .row-title {
-  font-size: 15px;
+  font-size: calc(15px * var(--type));
   font-weight: 500;
 }
 .card-sub,
 .row-sub,
 .artist-sub {
-  font-size: 13px;
+  font-size: calc(13px * var(--type));
   color: var(--dim);
 }
 .now .card-title,
@@ -356,7 +366,7 @@ h2 {
   margin-bottom: 6px;
 }
 .home-top h2 {
-  font-size: 22px;
+  font-size: calc(22px * var(--type));
 }
 .hero {
   position: relative;
@@ -420,7 +430,7 @@ h2 {
   padding-right: 12px;
   border-radius: var(--radius);
   background: var(--surface);
-  font-size: 14px;
+  font-size: calc(14px * var(--type));
 }
 .tile b {
   display: -webkit-box;
@@ -458,13 +468,13 @@ h2 {
   border-radius: var(--radius);
 }
 .hit .rank {
-  font-size: 22px;
+  font-size: calc(22px * var(--type));
   font-weight: 800;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 .plays {
-  font-size: 12px;
+  font-size: calc(12px * var(--type));
   color: var(--dim);
   white-space: nowrap;
 }
@@ -518,7 +528,7 @@ h2 {
 .row-idx {
   width: 24px;
   text-align: center;
-  font-size: 14px;
+  font-size: calc(14px * var(--type));
   color: var(--dim);
 }
 .row-art {
@@ -574,7 +584,12 @@ h2 {
   border-radius: 99px;
   background: var(--surface-2);
 }
+.searchbar svg {
+  flex: none;
+}
 button.searchbar {
+  overflow: hidden;
+  white-space: nowrap;
   width: 100%;
   color: var(--dim);
 }
@@ -582,7 +597,7 @@ button.searchbar {
   flex: 1;
   min-width: 0;
   height: 100%;
-  font-size: 16px;
+  font-size: calc(16px * var(--type));
   outline: none;
 }
 .searchbar:focus-within {
@@ -609,7 +624,7 @@ button.searchbar {
   align-items: center;
   justify-content: space-between;
   margin: 14px 0;
-  font-size: 14px;
+  font-size: calc(14px * var(--type));
   color: var(--dim);
 }
 .artist-hero,
@@ -711,11 +726,11 @@ button.searchbar {
   min-width: 0;
 }
 .mini-text b {
-  font-size: 15px;
+  font-size: calc(15px * var(--type));
   font-weight: 500;
 }
 .mini-text small {
-  font-size: 13px;
+  font-size: calc(13px * var(--type));
   color: var(--dim);
 }
 .transport {
@@ -759,7 +774,7 @@ button.searchbar {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--type));
   font-variant-numeric: tabular-nums;
   color: var(--dim);
 }
@@ -861,7 +876,7 @@ button.searchbar {
   justify-content: space-between;
   height: 60px;
   margin: 0 -10px;
-  font-size: 14px;
+  font-size: calc(14px * var(--type));
   color: var(--dim);
 }
 .sheet-body {
@@ -884,8 +899,14 @@ button.searchbar {
   margin: 0 auto;
   animation: slide-on 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
+/* Swipe to change songs, pull down to close. */
+.sheet-swipe {
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
 .now-text h1 {
-  font-size: 24px;
+  font-size: calc(24px * var(--type));
   overflow-wrap: anywhere;
 }
 .now-text div > button,
@@ -948,14 +969,14 @@ button.searchbar {
 .sync-nudge {
   display: flex;
   align-items: center;
-  font-size: 13px;
+  font-size: calc(13px * var(--type));
   color: var(--dim);
 }
 .sync-nudge button {
   width: 40px;
   height: 40px;
   text-align: center;
-  font-size: 18px;
+  font-size: calc(18px * var(--type));
 }
 .lyrics-scroll {
   position: relative;
@@ -969,8 +990,10 @@ button.searchbar {
   color: var(--dim);
 }
 .lyric {
+  display: block;
+  width: 100%;
   padding: 8px 0;
-  font-size: 22px;
+  font-size: calc(22px * var(--type));
   font-weight: 700;
   line-height: 1.35;
   color: color-mix(in srgb, var(--dim) 60%, transparent);
@@ -981,7 +1004,7 @@ button.searchbar {
 }
 .lyric.plain {
   padding: 3px 0;
-  font-size: 17px;
+  font-size: calc(17px * var(--type));
   font-weight: 400;
   color: var(--text);
 }
@@ -1019,7 +1042,7 @@ button.searchbar {
   border-radius: 99px;
   background: var(--text);
   color: var(--bg);
-  font-size: 14px;
+  font-size: calc(14px * var(--type));
   opacity: 0;
   transform: translate(-50%, -12px);
   pointer-events: none;
@@ -1048,7 +1071,7 @@ button.searchbar {
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
-  font-size: 16px;
+  font-size: calc(16px * var(--type));
 }
 .name-form {
   display: flex;
@@ -1096,7 +1119,7 @@ select.chip {
   border-radius: 5px;
   background: var(--surface-2);
   color: var(--text);
-  font-size: 11px;
+  font-size: calc(11px * var(--type));
 }
 .row-time {
   flex: none;
@@ -1208,10 +1231,21 @@ select.chip {
 .fingerprint {
   overflow-wrap: anywhere;
   color: var(--dim);
-  font-size: 13px;
+  font-size: calc(13px * var(--type));
 }
 .set-row .field {
   width: 220px;
+}
+.amount {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.amount output {
+  min-width: 48px;
+  text-align: right;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
 }
 .set-row .slider {
   width: 220px;
@@ -1226,7 +1260,7 @@ select.chip {
   min-height: 38px;
   padding: 0 14px;
   border-radius: 99px;
-  font-size: 14px;
+  font-size: calc(14px * var(--type));
   white-space: nowrap;
 }
 .segments .on {
@@ -1305,7 +1339,7 @@ select.chip {
 
 /* ---------- remix ---------- */
 .remix h1 {
-  font-size: 34px;
+  font-size: calc(34px * var(--type));
   font-weight: 800;
 }
 .remix-lead {
@@ -1366,19 +1400,19 @@ select.chip {
 }
 .drop b {
   display: block;
-  font-size: 30px;
+  font-size: calc(30px * var(--type));
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
 }
 .drop.hot b {
-  font-size: 46px;
+  font-size: calc(46px * var(--type));
 }
 .on-air .lyrics {
   flex: 1;
   min-height: 0;
 }
 .on-air .lyric {
-  font-size: clamp(28px, 5vw, 52px);
+  font-size: calc(clamp(28px, 5vw, 52px) * var(--type));
   font-weight: 800;
   line-height: 1.25;
 }
@@ -1502,7 +1536,7 @@ select.chip {
 .opening p {
   margin: 216px 0 0;
   color: #fff;
-  font-size: 30px;
+  font-size: calc(30px * var(--type));
   font-weight: 700;
   letter-spacing: 3px;
 }
@@ -1646,7 +1680,7 @@ select.chip {
     min-height: 0;
   }
   .pane-open .now-text h1 {
-    font-size: 18px;
+    font-size: calc(18px * var(--type));
   }
 }
 
@@ -1709,7 +1743,7 @@ select.chip {
   }
   .nav .logo small {
     display: block;
-    font-size: 11px;
+    font-size: calc(11px * var(--type));
     font-weight: 400;
     color: var(--dim);
   }
@@ -1723,7 +1757,7 @@ select.chip {
     align-items: center;
     gap: 10px;
     margin: 0 0 20px 10px;
-    font-size: 20px;
+    font-size: calc(20px * var(--type));
     font-weight: 700;
   }
   .nav a {
@@ -1734,7 +1768,7 @@ select.chip {
     height: 46px;
     padding: 0 12px;
     border-radius: var(--radius);
-    font-size: 15px;
+    font-size: calc(15px * var(--type));
   }
   .nav a.on {
     background: var(--surface-2);
@@ -1795,7 +1829,7 @@ select.chip {
     display: block;
   }
   .lyric {
-    font-size: 28px;
+    font-size: calc(28px * var(--type));
   }
   .sheet-tabs button.desk-on {
     color: var(--text);
