@@ -2,6 +2,9 @@
 
 :root {
   --type: 1;
+  --logo-from: #ff8a3d;
+  --logo-to: #e8284f;
+  --logo-ink: #fff;
   --bg: #080b14;
   --surface: #101525;
   --surface-2: #1c2338;
@@ -1326,6 +1329,34 @@ select.chip {
   outline: 2px solid var(--text);
   outline-offset: 3px;
 }
+.logos {
+  flex-wrap: wrap;
+}
+.own-logo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.own-logo input {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.own-logo input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.own-logo input::-webkit-color-swatch {
+  border: 2px solid var(--line);
+  border-radius: 50%;
+}
+.own-logo input::-moz-color-swatch {
+  border: 2px solid var(--line);
+  border-radius: 50%;
+}
 .keys {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -1512,9 +1543,15 @@ select.chip {
 .opening > * {
   grid-area: 1 / 1;
 }
+.mark {
+  flex: none;
+  fill: var(--logo-ink);
+}
+.mark .bar {
+  translate: 0 var(--length);
+}
 .opening svg {
   width: 112px;
-  fill: #fff;
   overflow: visible;
   animation:
     thump 0.32s 0.62s,
@@ -1522,7 +1559,6 @@ select.chip {
     zoom 0.24s linear 1.32s forwards;
 }
 .opening .bar {
-  translate: 0 var(--length);
   animation:
     fall 0.42s cubic-bezier(0.3, 1.7, 0.5, 1) var(--wait) backwards,
     beat-one 0.32s 0.62s,
@@ -1531,13 +1567,13 @@ select.chip {
 .opening i {
   width: 112px;
   height: 112px;
-  border: 2px solid #ff8a3d;
+  border: 2px solid var(--logo-from);
   border-radius: 21.9%;
   opacity: 0;
   animation: ring 0.56s ease-out 0.62s;
 }
 .opening i + i {
-  border-color: #e8284f;
+  border-color: var(--logo-to);
   animation-delay: 0.94s;
 }
 .opening p {

@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { Activity, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { ARTIST_BY_NAME, primaryArtist, thumb, type Track } from "../lib/catalog";
@@ -15,6 +14,7 @@ import AndroidScreen from "./AndroidScreen";
 import { ClockIcon, DiscoverIcon, HeartIcon, HomeIcon, ImportIcon, LibraryNavIcon, QueueIcon, RemixIcon, SearchNavIcon, SettingsIcon, VideoIcon } from "./icons";
 import ImportScreen from "./ImportScreen";
 import { fetchLyrics } from "./Lyrics";
+import Logo from "./Logo";
 import Opening from "./Opening";
 import PlayerSheet, { DeckSeek, Transport, Volume } from "./PlayerSheet";
 import QueueView from "./QueueView";
@@ -296,7 +296,7 @@ export default function MusicApp({ path: first }: { path: string }) {
 
             <nav className="nav glass" aria-label="Main">
               <div className="logo">
-                <Image src="/brand/wubz-mark.svg" alt="" width={34} height={34} priority unoptimized />
+                <Logo size={34} />
                 <span>
                   WUBZ
                   <small>Music. Unlimited.</small>

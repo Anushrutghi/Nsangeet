@@ -32,6 +32,9 @@ export type Settings = {
   /** 2: chosen since WUBZ follows the device. Before that "midnight" was everyone's start, not a choice. */
   look: number;
   accent: "lime" | "violet" | "sky" | "mono";
+  /** The logo's two colors, as #rrggbb: top left and bottom right. */
+  logoFrom: string;
+  logoTo: string;
   /** How see-through the bars and menus are. */
   glass: "off" | "light" | "strong";
   /** 1 is normal. */
@@ -56,6 +59,8 @@ export const DEFAULTS: Settings = {
   theme: "auto",
   look: 2,
   accent: "lime",
+  logoFrom: "#ff8a3d",
+  logoTo: "#e8284f",
   glass: "strong",
   textSize: 1,
   compact: false,
@@ -120,6 +125,7 @@ function read(raw: unknown): UserData {
   const given = (d.settings ?? {}) as Record<string, unknown>;
   const settings = { ...DEFAULTS } as Record<string, unknown>;
   for (const [k, v] of Object.entries(DEFAULTS)) if (typeof given[k] === typeof v) settings[k] = given[k];
+  for (const k of ["logoFrom", "logoTo"] as const) if (!/^#[0-9a-f]{6}$/i.test(String(settings[k]))) settings[k] = DEFAULTS[k];
   if (given.look !== 2) {
     settings.look = 2;
     if (settings.theme === "midnight") settings.theme = "auto";
@@ -253,15 +259,41 @@ export function setSettings(patch: Partial<Settings>) {
   applyLook();
 }
 
+/** White bars, or dark ones when the logo's colors are light. */
+export function logoInk(from: string, to: string) {
+  const light = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16);
+    return (n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11;
+  };
+  return light(from) + light(to) > 340 ? "#080b14" : "#ffffff";
+}
+
+/** The browser tab's icon, in the logo's colors. */
+function paintTab(from: string, to: string, ink: string) {
+  const own = from !== DEFAULTS.logoFrom || to !== DEFAULTS.logoTo;
+  const bars = [90, 210, 300, 160, 300, 210, 90].map((h, i) => `<rect x="${104 + i * 46}" y="115" width="28" height="${h}" rx="14"/>`).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><linearGradient id="t" x2="1" y2="1"><stop stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient><rect width="512" height="512" rx="112" fill="url(#t)"/><g fill="${ink}"><rect x="78" y="97" width="356" height="36" rx="18"/>${bars}</g></svg>`;
+  for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]')) {
+    link.dataset.first ??= link.getAttribute("href") ?? "";
+    link.href = own ? `data:image/svg+xml,${encodeURIComponent(svg)}` : link.dataset.first;
+  }
+}
+
 /** Puts the look on <html>, where the CSS reads it. */
 export function applyLook() {
-  const { theme, accent, glass, textSize, compact, motion } = userStore.get().settings;
+  const { theme, accent, glass, textSize, compact, motion, logoFrom, logoTo } = userStore.get().settings;
   Object.assign(document.documentElement.dataset, { theme, accent, glass, compact, motion });
-  document.documentElement.style.setProperty("--type", `${textSize}`);
+  const { style } = document.documentElement;
+  const ink = logoInk(logoFrom, logoTo);
+  style.setProperty("--type", `${textSize}`);
+  style.setProperty("--logo-from", logoFrom);
+  style.setProperty("--logo-to", logoTo);
+  style.setProperty("--logo-ink", ink);
+  paintTab(logoFrom, logoTo, ink);
 }
 
 /** The same, before the first paint, so the page never flashes. */
-export const LOOK_SCRIPT = `try{var s=(JSON.parse(localStorage.getItem("${USER_KEY}"))||{}).settings||{},d=document.documentElement.dataset;d.theme=!s.theme||(s.look!==2&&s.theme=="midnight")?"auto":s.theme;d.accent=s.accent||"lime";d.compact=!!s.compact;d.motion=s.motion!==false;d.glass=s.glass||"strong";document.documentElement.style.setProperty("--type",+s.textSize||1)}catch(e){}`;
+export const LOOK_SCRIPT = `try{var s=(JSON.parse(localStorage.getItem("${USER_KEY}"))||{}).settings||{},d=document.documentElement.dataset;d.theme=!s.theme||(s.look!==2&&s.theme=="midnight")?"auto":s.theme;d.accent=s.accent||"lime";d.compact=!!s.compact;d.motion=s.motion!==false;d.glass=s.glass||"strong";var y=document.documentElement.style,f=s.logoFrom||"${DEFAULTS.logoFrom}",t=s.logoTo||"${DEFAULTS.logoTo}",l=function(h){var n=parseInt(h.slice(1),16);return(n>>16)*.3+(n>>8&255)*.59+(n&255)*.11};y.setProperty("--type",+s.textSize||1);y.setProperty("--logo-from",f);y.setProperty("--logo-to",t);y.setProperty("--logo-ink",l(f)+l(t)>340?"#080b14":"#ffffff")}catch(e){}`;
 
 // ---------- playlists ----------
 

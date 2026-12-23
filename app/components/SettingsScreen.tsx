@@ -2,9 +2,12 @@
 
 import app from "../../public/app.json";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { getEngine, useEngine } from "../lib/engine";
 import { go } from "../lib/nav";
-import { backup, clearHistory, clearSearches, restore, setSettings, type Settings, type UserData } from "../lib/userdata";
+import { backup, clearHistory, clearSearches, DEFAULTS, restore, setSettings, type Settings, type UserData } from "../lib/userdata";
+import Logo from "./Logo";
+import Opening from "./Opening";
 import { Dialog, toast } from "./ui";
 
 export function Row({ title, note, children }: { title: string; note?: string; children?: React.ReactNode }) {
@@ -146,6 +149,52 @@ const ACCENTS: [Settings["accent"], string][] = [
   ["mono", "Plain"],
 ];
 
+const LOGOS: [string, string, string][] = [
+  ["Sunset", DEFAULTS.logoFrom, DEFAULTS.logoTo],
+  ["Lime", "#a3f536", "#16a34a"],
+  ["Violet", "#a78bfa", "#6d28d9"],
+  ["Sky", "#38bdf8", "#1d4ed8"],
+  ["Pink", "#f472b6", "#be185d"],
+  ["Gold", "#fde047", "#f59e0b"],
+  ["Black", "#3f3f46", "#09090b"],
+];
+
+/** The logo's colors: ready ones, or any two. They show at once, and stay until they are changed. */
+function LogoChoice({ from, to }: { from: string; to: string }) {
+  const [shows, setShows] = useState(0);
+  return (
+    <>
+      <Row title="Logo color" note="Also colors the opening. Stays until you change it">
+        <div className="swatches logos" role="group" aria-label="Logo color">
+          {LOGOS.map(([label, a, b]) => (
+            <button
+              key={label}
+              type="button"
+              className="swatch"
+              style={{ background: `linear-gradient(135deg, ${a}, ${b})` }}
+              aria-label={label}
+              title={label}
+              aria-pressed={a === from && b === to}
+              onClick={() => setSettings({ logoFrom: a, logoTo: b })}
+            />
+          ))}
+        </div>
+      </Row>
+      <Row title="Your own logo colors" note="Pick any two">
+        <div className="own-logo">
+          <Logo size={48} />
+          <input type="color" value={from} aria-label="First logo color" onChange={(e) => setSettings({ logoFrom: e.target.value })} />
+          <input type="color" value={to} aria-label="Second logo color" onChange={(e) => setSettings({ logoTo: e.target.value })} />
+          <button type="button" className="chip" onClick={() => setShows(shows + 1)}>
+            Play opening
+          </button>
+        </div>
+      </Row>
+      {shows > 0 && createPortal(<Opening key={shows} />, document.body)}
+    </>
+  );
+}
+
 export default function SettingsScreen({ user }: { user: UserData }) {
   const s = user.settings;
   const [clearing, setClearing] = useState(false);
@@ -229,6 +278,7 @@ export default function SettingsScreen({ user }: { user: UserData }) {
             ))}
           </div>
         </Row>
+        <LogoChoice from={s.logoFrom} to={s.logoTo} />
         <Row title="Glass" note="How see-through the bars and menus are">
           <Choice
             label="Glass"
