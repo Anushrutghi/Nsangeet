@@ -1139,15 +1139,68 @@ select.chip {
   animation: pulse 1s ease-in-out infinite alternate;
 }
 .sortable > div {
+  position: relative;
   height: 64px;
-  transition: transform 0.15s;
+  touch-action: pan-y;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sortable.moving > div {
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sortable.fast > div,
+.sortable.still > div {
+  transition: none !important;
 }
 .sortable > .held {
-  position: relative;
   z-index: 2;
   border-radius: var(--radius);
   background: var(--surface-2);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
   transition: none;
+  will-change: transform;
+}
+[data-glass="off"] .sortable > .held {
+  box-shadow: none;
+}
+.sortable > .swiped::after {
+  content: "Remove";
+  position: absolute;
+  inset: 4px 0;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 20px;
+  border-radius: var(--radius);
+  background: #c8283c;
+  color: #fff;
+  font-weight: 700;
+}
+.sortable > .swiped > .row {
+  position: relative;
+  z-index: 1;
+  background: var(--bg);
+  transform: translateX(var(--swipe, 0));
+}
+.sortable > .let-go > .row {
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* A finger can hold the song itself; a mouse needs the handle. */
+@media (pointer: coarse) {
+  .sortable:not(.handles) .grip {
+    display: none;
+  }
+}
+.toast button {
+  margin-left: 14px;
+  font-weight: 700;
+  color: inherit;
+  text-decoration: underline;
+}
+.toast[data-on="true"] {
+  pointer-events: auto;
 }
 .grip {
   cursor: grab;

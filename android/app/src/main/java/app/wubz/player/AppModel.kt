@@ -156,12 +156,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     private var hide: Job? = null
 
-    fun say(text: String) {
+    /** What Undo does, while the message can be undone. */
+    var undo by mutableStateOf<(() -> Unit)?>(null)
+        private set
+
+    fun say(text: String, onUndo: (() -> Unit)? = null) {
         message = text
+        undo = onUndo
         hide?.cancel()
         hide = viewModelScope.launch {
-            delay(2_200)
+            delay(if (onUndo == null) 2_200 else 5_000)
             message = null
+            undo = null
         }
     }
 
@@ -265,8 +271,39 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addAll(songs: List<Song>) { player?.addMediaItems(songs.map { it.toMediaItem() }) }
-    fun removeFromQueue(i: Int) = player?.removeMediaItem(i)
+    fun removeFromQueue(i: Int) {
+        val p = player ?: return
+        val song = queue.getOrNull(i) ?: return
+        p.removeMediaItem(i)
+        say("Removed ${song.title}") { p.addMediaItem(i.coerceAtMost(p.mediaItemCount), song.toMediaItem()) }
+    }
     fun moveInQueue(i: Int, to: Int) = player?.moveMediaItem(i, to)
+
+    // ---------- changing a playlist ----------
+
+    private fun songsOf(id: String) = store.playlists.value.find { it.id == id }?.songs
+
+    /** Saves a playlist's new order. If it is what plays, the songs to come follow, and the one that is on goes on. */
+    private fun change(id: String, how: (List<Song>) -> List<Song>) {
+        val before = songsOf(id) ?: return
+        val after = how(before)
+        store.setSongs(id, after)
+        val p = player ?: return
+        val goal = followed(queue, before, after, queue.getOrNull(index)) ?: return
+        // Only what is different moves, because putting in a new list would stop the music.
+        val now = queue.toMutableList()
+        for (i in now.indices.reversed()) if (goal.none { it.id == now[i].id }) { now.removeAt(i); p.removeMediaItem(i) }
+        for ((to, song) in goal.withIndex()) if (now.none { it.id == song.id }) { now.add(to, song); p.addMediaItem(to, song.toMediaItem()) }
+        oneMove(now.map { it.id }, goal.map { it.id })?.let { (a, b) -> p.moveMediaItem(a, b) }
+    }
+
+    fun moveInPlaylist(id: String, from: Int, to: Int) = change(id) { it.moved(from, to) }
+
+    fun removeFromPlaylist(id: String, at: Int) {
+        val song = songsOf(id)?.getOrNull(at) ?: return
+        change(id) { l -> l.filter { it.id != song.id } }
+        say("Removed ${song.title}") { change(id) { l -> if (l.any { it.id == song.id }) l else l.putBack(at, song) } }
+    }
 
     /** Mixes up the songs still to come, leaving the current one playing. */
     fun shuffleUpcoming() {

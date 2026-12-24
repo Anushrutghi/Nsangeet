@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 import { CATALOG, HITS, TRACK_BY_ID, type Track } from "./catalog";
 import { canFade, FilePlayer, getFiles, isFile } from "./files";
 import { remixSegment } from "./lyrics";
+import { followed } from "./reorder";
 import { radio } from "./similar";
 import { fx, unlockAudio } from "./sfx";
 import { userStore } from "./userdata";
@@ -48,6 +49,8 @@ export type EngineState = {
   loop: { start: number; end: number | null } | null;
   /** When the sleep timer stops the music (Date.now() clock). */
   sleepAt: number | null;
+  /** The minutes that were chosen for it. */
+  sleepFor: number | null;
   remix: RemixState;
 };
 
@@ -111,6 +114,7 @@ export class DJEngine {
     loop: null,
     autoplay: true,
     sleepAt: null,
+    sleepFor: null,
     remix: { on: false, segLen: 45, fx: true, ends: [null, null], flash: 0, count: 0, source: "" },
   };
   private listeners = new Set<() => void>();
@@ -523,11 +527,18 @@ export class DJEngine {
     return true;
   }
   setSleep(minutes: number | null) {
-    this.set({ sleepAt: minutes ? Date.now() + minutes * 60_000 : null });
+    this.set({ sleepAt: minutes ? Date.now() + minutes * 60_000 : null, sleepFor: minutes });
   }
   /** A new order for the queue. */
   setQueue(queue: Track[]) {
     this.set({ queue });
+  }
+  /** The list that plays was changed: what comes next follows it, and the song that is on goes on. */
+  follow(before: Track[], after: Track[]) {
+    const next = followed(this.context, before, after, this.state.decks[this.live()].track?.id);
+    if (!next?.length) return;
+    this.context = next;
+    this.set({});
   }
   /** Pauses everything. */
   halt() {
@@ -1033,7 +1044,7 @@ export class DJEngine {
 
   private tick() {
     if (this.state.sleepAt && Date.now() >= this.state.sleepAt) {
-      this.set({ sleepAt: null });
+      this.set({ sleepAt: null, sleepFor: null });
       this.halt();
     }
     this.updatePositionState();

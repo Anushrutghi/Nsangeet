@@ -14,14 +14,16 @@ import {
   type ArtistInfo,
   type Track,
 } from "../lib/catalog";
+import { getEngine } from "../lib/engine";
 import { go } from "../lib/nav";
 import { madeForYou, radio } from "../lib/similar";
-import { createPlaylist, deletePlaylist, editPlaylist, toggleLike, tracksOf, type Playlist, type UserData } from "../lib/userdata";
+import { createPlaylist, deletePlaylist, editPlaylist, toggleLike, tracksOf, userStore, type Playlist, type UserData } from "../lib/userdata";
 import { BackIcon, ClockIcon, HeartIcon, ImportIcon, PlayIcon, PlusIcon, RadioIcon, SearchNavIcon, SettingsIcon, ShareIcon, TrashIcon } from "./icons";
 import { loadShelves, type Shelf } from "../lib/shelves";
 import { rowsOf, updateFromSpotify } from "../lib/importer";
 import { ImportMissing, ImportProgress, PendingRow } from "./ImportStatus";
-import { Art, Dialog, NameForm, NowCtx, PlayRow, SectionHead, SortableRows, TrackCard, TrackRow, seeded, share, toast, useActions } from "./ui";
+import { Art, Dialog, NameForm, NowCtx, PlayRow, SectionHead, TrackCard, TrackRow, seeded, share, toast, useActions } from "./ui";
+import { SortableRows } from "./Sortable";
 
 // ---------- shared pieces ----------
 
@@ -395,6 +397,17 @@ function PlaylistPage({ list }: { list: AnyList }) {
   if (order === "plays") shown.sort((a, b) => (b.views ?? 0) - (a.views ?? 0));
   const waiting = (mine?.wanted ?? []).filter((w) => !w.id && !w.missing).length;
   const minutes = Math.round(tracks.reduce((n, t) => n + (t.duration ?? 0), 0) / 60);
+  const rows = mine ? rowsOf(mine, shown) : shown;
+  // The order can be changed while it is the playlist's own, and complete.
+  const free = mine && order === "own" && !word && rows.every((r) => !("want" in r));
+  const change = (how: (list: Track[]) => Track[]) => {
+    const now = userStore.get().playlists.find((p) => p.id === list.id);
+    if (!now) return;
+    const before = tracksOf(now.trackIds);
+    const after = how(before);
+    editPlaylist(now.id, { trackIds: after.map((t) => t.id) });
+    getEngine().follow(before, after);
+  };
   const update = async () => {
     setUpdating(true);
     try {
@@ -473,11 +486,11 @@ function PlaylistPage({ list }: { list: AnyList }) {
       </div>
       {mine && <ImportProgress list={mine} />}
       {!tracks.length && !mine?.wanted && <p className="empty">Nothing here yet. Open the menu on any song and choose “Add to playlist”.</p>}
-      {editing && mine ? (
-        <SortableRows tracks={tracks} from={list.name} onChange={(t) => editPlaylist(mine.id, { trackIds: t.map((x) => x.id) })} />
+      {mine && (editing || free) ? (
+        <SortableRows tracks={tracks} from={list.name} onEdit={change} handles={editing} numbered={!editing} />
       ) : (
         <div className="list">
-          {(mine && order === "own" && !word ? rowsOf(mine, shown) : shown).map((t, i) =>
+          {(order === "own" && !word ? rows : shown).map((t, i) =>
             "want" in t ? (
               <PendingRow key={`w${t.at}`} list={mine!} want={t.want} at={t.at} index={i + 1} />
             ) : (

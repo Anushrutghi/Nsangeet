@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -260,7 +261,12 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
             ) {
                 var text by remember { mutableStateOf("") }
                 model.message?.let { text = it }
-                Text(text, Modifier.clip(RoundedCornerShape(50)).background(Wubz.Text).padding(18.dp, 11.dp), Wubz.Background, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Row(Modifier.padding(horizontal = 16.dp).clip(RoundedCornerShape(50)).background(Wubz.Text), verticalAlignment = Alignment.CenterVertically) {
+                    Text(text, Modifier.weight(1f, fill = false).padding(18.dp, 11.dp), Wubz.Background, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    model.undo?.let { undo ->
+                        Text("Undo", Modifier.clickable { undo(); model.say("Put back") }.padding(start = 6.dp, end = 18.dp, top = 11.dp, bottom = 11.dp), Wubz.Background, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                    }
+                }
             }
             if (showOpening || model.playOpening) Opening(settings.logo) { showOpening = false; model.playOpening = false }
         }

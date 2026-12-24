@@ -12,6 +12,7 @@ settings are kept in the browser (or on the phone, in the Android app).
 | `lib/userdata.ts` | Likes, history, playlists, settings, backup and restore |
 | `lib/outside.ts` | Asks this server for YouTube videos; optional Spotify sign-in |
 | `lib/match.ts` | Decides when a catalog song or a video is the same song, reads lists, CSV files and links |
+| `lib/reorder.ts`, `components/Sortable.tsx` | Holding, dragging and swiping songs in playlists and the queue |
 | `lib/importer.ts` | Turns a Spotify link or a list into a playlist, song by song, and goes on after a reload |
 | `lib/files.ts`, `lib/tags.ts` | Your own music files: kept in the browser, played by the page itself, so they go on behind a locked screen |
 | `lib/logo.ts`, `logo.png`, `app.webmanifest` | The logo in any two colors, for the tab and the home screen |

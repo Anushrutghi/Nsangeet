@@ -68,7 +68,7 @@ export function Amount({ label, value, min, max, step, shown, onChange }: { labe
 }
 
 export function SleepChoice() {
-  const { sleepAt } = useEngine();
+  const { sleepAt, sleepFor } = useEngine();
   const [now, setNow] = useState(0);
   useEffect(() => {
     const tick = () => setNow(Date.now());
@@ -87,7 +87,7 @@ export function SleepChoice() {
           Off
         </button>
         {[15, 30, 60, 90].map((m) => (
-          <button key={m} type="button" onClick={() => getEngine().setSleep(m)}>
+          <button key={m} type="button" className={sleepFor === m ? "on" : ""} aria-pressed={sleepFor === m} onClick={() => getEngine().setSleep(m)}>
             {m} min
           </button>
         ))}

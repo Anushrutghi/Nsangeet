@@ -9,25 +9,28 @@ import android.graphics.Canvas
 import android.os.Binder
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import okhttp3.OkHttpClient
@@ -355,6 +358,86 @@ class ScreensTest {
         compose.waitForIdle()
         assertTrue(model.store.playlists.value.none { it.id == copy.id })
         model.store.removePlaylist(mine.id)
+    }
+
+    /** With a song playing in the small player at the bottom. */
+    @Test
+    fun songsAreHeldAndDraggedAndSwipedAway() {
+        val songs = model.catalog.songs.take(60)
+        val mine = model.store.createPlaylist("Long one", songs)
+        fun now() = model.store.playlists.value.first { it.id == mine.id }.songs
+        fun ids(l: List<Song>) = l.map { it.id.takeLast(12) }
+        fun row(i: Int) = compose.onNodeWithText(now()[i].title)
+        model.settings.motion = false
+        model.showForTest(songs, 30)
+        compose.setContent { WubzApp(model, opening = false) }
+        tab("Library")
+        compose.onNodeWithText("Long one").performClick()
+        compose.waitForIdle()
+
+        // Two places down.
+        val pitch = row(1).fetchSemanticsNode().positionInRoot.y - row(0).fetchSemanticsNode().positionInRoot.y
+        val held = row(0)
+        held.performTouchInput { down(center); advanceEventTime(700); repeat(8) { moveBy(Offset(0f, pitch / 4)) } }
+        compose.waitForIdle()
+        assertEquals("nothing is saved while it is held", ids(songs), ids(now()))
+        shot("drag")
+        held.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(ids(songs.moved(0, 2)), ids(now()))
+        assertEquals("holding is not a tap", 30, model.index)
+
+        // Held at the bottom, above the small player, the list scrolls until its end.
+        val first = now()[1]
+        val start = row(1).fetchSemanticsNode().positionInRoot.y
+        val floor = compose.onNode(hasClickLabel("Open player")).fetchSemanticsNode().positionInRoot.y
+        compose.mainClock.autoAdvance = false
+        val finger = compose.onNodeWithText(first.title, useUnmergedTree = false)
+        compose.onAllNodes(isRoot()).onLast().performTouchInput { down(Offset(300f, start + 20)); advanceEventTime(700) }
+        compose.mainClock.advanceTimeBy(700)
+        compose.onAllNodes(isRoot()).onLast().performTouchInput { repeat(10) { moveBy(Offset(0f, (floor - 30 - start) / 10)) } }
+        compose.mainClock.advanceTimeBy(6000)
+        shot("drag-end")
+        finger.assertExists()
+        compose.onAllNodes(isRoot()).onLast().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(ids(songs).toSet(), ids(now()).toSet())
+        assertTrue("went to ${now().indexOf(first)}", now().indexOf(first) > 50)
+
+        // Swiped away, and put back in the same place.
+        val before = now()
+        val gone = before[56]
+        compose.onNodeWithText(gone.title).performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertEquals(ids(before - gone), ids(now()))
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitForIdle()
+        assertEquals(ids(before), ids(now()))
+        press("More options for ${gone.title}")
+        compose.onNodeWithText("Remove from this list").performClick()
+        compose.waitForIdle()
+        assertEquals(ids(before - gone), ids(now()))
+        model.store.removePlaylist(mine.id)
+    }
+
+    @Test
+    fun aSongCanBeInTheQueueTwice() {
+        val (a, b, c) = model.catalog.songs
+        model.settings.motion = false
+        model.showForTest(listOf(c, a, b, a), 0)
+        compose.setContent { WubzApp(model, opening = false) }
+        compose.onNode(hasClickLabel("Open player")).performClick()
+        compose.onNodeWithText("Up next").performClick()
+        compose.waitForIdle()
+        fun places() = compose.onAllNodes(hasContentDescription("Move ${a.title}")).fetchSemanticsNodes().map { it.positionInRoot.y }
+        val before = places()
+        assertEquals(2, before.size)
+        // Only the one under the finger moves.
+        compose.onAllNodes(hasContentDescription("Move ${a.title}")).onFirst().performTouchInput { down(center); repeat(8) { moveBy(Offset(0f, (before[1] - before[0]) / 16)) } }
+        compose.waitForIdle()
+        assertEquals(2, places().size)
+        shot("queue-twice")
     }
 
     @Test

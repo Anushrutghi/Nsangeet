@@ -27,9 +27,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,8 +87,8 @@ private fun Note(text: String) = Text(text, Modifier.padding(16.dp, 12.dp), Wubz
 private fun Small(text: String) = Text(text, Modifier.padding(16.dp, 4.dp), Wubz.Dim, fontSize = 14.sp, lineHeight = 20.sp)
 
 @Composable
-private fun Rows(content: LazyListScope.() -> Unit) =
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBottomSpace.current), content = content)
+private fun Rows(state: LazyListState = rememberLazyListState(), content: LazyListScope.() -> Unit) =
+    LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(bottom = LocalBottomSpace.current), content = content)
 
 fun songCount(n: Int) = if (n == 1) "1 song" else "$n songs"
 
@@ -498,7 +500,14 @@ fun HistoryScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 /** What plays next, in an order that can be changed. */
-fun LazyListScope.queue(model: AppModel) {
+@Composable
+fun rememberQueueSorter(model: AppModel, list: LazyListState): Sorter {
+    val start = model.index + 1
+    val next = remember(model.queue, start) { model.queue.drop(start) }
+    return rememberSorter(list, next, model.settings.motion) { a, b -> model.moveInQueue(start + a, start + b) }
+}
+
+fun LazyListScope.queue(model: AppModel, sorter: Sorter) {
     val start = model.index + 1
     val next = model.queue.drop(start)
     item {
@@ -511,15 +520,15 @@ fun LazyListScope.queue(model: AppModel) {
         }
         if (next.isEmpty()) Small(if (model.settings.keepGoing) "The list ends here. Similar songs play after it." else "The list ends here.")
     }
-    sortableSongs(
-        next, play = { model.jumpTo(start + it) }, onMove = { a, b -> model.moveInQueue(start + a, start + b) }, onRemove = { model.removeFromQueue(start + it) },
-    )
+    sortableSongs(sorter, ListActions({ model.jumpTo(start + it) }, { model.removeFromQueue(start + it) }, {}), handles = true)
 }
 
 @Composable
 fun QueueScreen(model: AppModel, onBack: () -> Unit) {
     val now = model.song
-    Rows {
+    val state = rememberLazyListState()
+    val sorter = rememberQueueSorter(model, state)
+    Rows(state) {
         item {
             Top("Queue", onBack)
             if (now != null) {
@@ -527,7 +536,7 @@ fun QueueScreen(model: AppModel, onBack: () -> Unit) {
                 SongRow(now, onClick = {})
             }
         }
-        queue(model)
+        queue(model, sorter)
     }
 }
 
@@ -615,7 +624,9 @@ fun CollectionScreen(opened: Collection, model: AppModel, morph: String?, onBack
         model.say("Saved as ${new.name}")
         actions.open(Page.Songs(new))
     }
-    Rows {
+    val state = rememberLazyListState()
+    val sorter = rememberSorter(state, list.songs, model.settings.motion) { a, b -> if (mine != null) model.moveInPlaylist(mine.id, a, b) }
+    Rows(state) {
         item {
             Box(Modifier.padding(4.dp, 4.dp, 4.dp, 0.dp)) { IconAction(Icons.Back, "Back", onClick = onBack) }
             Row(Modifier.padding(16.dp, 6.dp), Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
@@ -654,11 +665,16 @@ fun CollectionScreen(opened: Collection, model: AppModel, morph: String?, onBack
         if (list.wanted.any { !it.done }) item { ImportProgress(model, list) }
         else if (list.fromSpotify && list.wanted.size == 100) item { Small("Spotify shows only the first 100 songs of a playlist. Add the rest from a list or CSV file.") }
         if (list.songs.isEmpty() && list.wanted.isEmpty()) item { Note("Nothing here yet. Open the menu on any song and choose “Add to playlist”.") }
-        if (editing && mine != null) {
+        // The order can be changed while it is the playlist's own, and complete.
+        if (mine != null && (editing || waiting == 0 && order == Order.Own && word.isEmpty())) {
             sortableSongs(
-                mine.songs, play = { actions.play(mine.songs, mine.songs[it], mine.name) },
-                onMove = { a, b -> model.store.setSongs(mine.id, model.store.playlists.value.first { it.id == mine.id }.songs.toMutableList().apply { add(b, removeAt(a)) }) },
-                onRemove = { i -> model.store.setSongs(mine.id, mine.songs.filterIndexed { j, _ -> j != i }) },
+                sorter,
+                ListActions(
+                    play = { i -> mine.songs.getOrNull(i)?.let { actions.play(mine.songs, it, mine.name) } },
+                    remove = { i -> model.removeFromPlaylist(mine.id, i) },
+                    menu = { i -> mine.songs.getOrNull(i)?.let { s -> actions.sheet { SongMenu(model, s) { model.removeFromPlaylist(mine.id, i) } } } },
+                ),
+                handles = editing, numbered = !editing,
             )
         } else if (mine != null && waiting > 0 && order == Order.Own && word.isEmpty()) {
             // The whole list as it is on Spotify, also the songs that aren't found yet.

@@ -209,13 +209,12 @@ fun SpeedChoice(s: Settings) =
 fun SleepTimer() {
     val at by Extras.sleepAt.collectAsStateWithLifecycle()
     val left = at?.let { ((it - SystemClock.elapsedRealtime()) / 60_000 + 1).coerceAtLeast(1) }
-    var picked by remember { mutableIntStateOf(0) }
     Choice(
         if (left == null) "Sleep timer" else "Sleep timer: stops in $left min",
         listOf(0 to "Off", 15 to "15 min", 30 to "30 min", 60 to "1 hour", 90 to "1½ hours"),
-        if (at == null) 0 else picked,
+        if (at == null) 0 else Extras.sleepFor,
     ) {
-        picked = it
+        Extras.sleepFor = it
         Extras.sleepAt.value = if (it == 0) null else SystemClock.elapsedRealtime() + it * 60_000L
     }
 }
