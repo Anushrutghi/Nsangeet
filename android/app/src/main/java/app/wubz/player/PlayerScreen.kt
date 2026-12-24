@@ -1,10 +1,12 @@
 package app.wubz.player
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -12,16 +14,18 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,8 +63,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -100,7 +111,7 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Mo
         // Takes every touch, so nothing behind it is pressed.
         container.fillMaxSize().background(Wubz.Background).pointerInput(Unit) { detectTapGestures {} },
     ) {
-    Ambient(song)
+    Ambient(song, model.settings.motion)
     // Pull the player down to close it.
     val far = with(LocalDensity.current) { 110.dp.toPx() }
     // Sticks to the finger, and only moves a finished picture: nothing is laid out or composed again.
@@ -132,7 +143,7 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Mo
                     else EnterTransition.None togetherWith ExitTransition.None
                 },
             ) { shown -> Box(Modifier.fillMaxSize(), Alignment.Center) { when (shown) {
-                Pane.Cover -> if (video) VideoPane(model, song) else SwipeCover(model, song, cover)
+                Pane.Cover -> SwipeCover(model, song, cover, video)
                 Pane.Sound -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { SoundPanel(model.settings, model) }
                 Pane.UpNext -> {
                     val list = rememberLazyListState()
@@ -155,9 +166,9 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Mo
             SeekBar(model)
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 IconAction(Icons.Shuffle, "Shuffle what’s next", Wubz.Dim, onClick = model::shuffleUpcoming)
-                IconAction(Icons.Previous, "Previous", size = 36, onClick = model::previous)
+                SkipButton(-1, onClick = model::previous)
                 PlayButton(model)
-                IconAction(Icons.Next, "Next", size = 36, onClick = model::next)
+                SkipButton(1, onClick = model::next)
                 val (icon, label) = when (model.repeat) {
                     Player.REPEAT_MODE_ONE -> Icons.RepeatOne to "Repeating this song"
                     Player.REPEAT_MODE_ALL -> Icons.Repeat to "Repeating the queue"
@@ -188,21 +199,62 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Mo
     }
 }
 
+/** Gives way under the finger and springs back. */
+@Composable
+private fun Modifier.springy(touch: InteractionSource): Modifier {
+    val down by touch.collectIsPressedAsState()
+    val size = animateFloatAsState(if (down) 0.88f else 1f, spring(0.5f, 900f), label = "press")
+    return graphicsLayer { scaleX = size.value; scaleY = size.value }
+}
+
 /** Rounder while the music rests. */
 @Composable
 private fun PlayButton(model: AppModel) {
     val round by animateIntAsState(if (model.playing) 34 else 50, spring(0.6f, 400f), label = "button")
-    Box(Modifier.size(68.dp).clip(RoundedCornerShape(round)).background(Wubz.Highlight).clickable(onClick = model::toggle), Alignment.Center) {
+    val touch = remember { MutableInteractionSource() }
+    Box(Modifier.springy(touch).size(68.dp).clip(RoundedCornerShape(round)).background(Wubz.Highlight).clickable(touch, ripple(), onClick = model::toggle), Alignment.Center) {
         PlayPause(model, 36, Wubz.OnAccent)
+    }
+}
+
+/** To the next song, or back: [way] is 1 or -1. Its arrow leaps the way the songs go. */
+@Composable
+fun SkipButton(way: Int, plain: Boolean = false, onClick: () -> Unit) {
+    val touch = remember { MutableInteractionSource() }
+    val leap = remember { Animatable(0f) }
+    val moves = rememberCoroutineScope()
+    val ink = Wubz.Text
+    Box(
+        Modifier.springy(touch).size(if (plain) 46.dp else 52.dp).clip(CircleShape).background(if (plain) Color.Transparent else ink.copy(alpha = 0.1f))
+            .clickable(touch, ripple(), onClickLabel = null, role = Role.Button) {
+                onClick()
+                moves.launch {
+                    leap.animateTo(1f, tween(70))
+                    leap.animateTo(0f, spring(0.45f, 700f))
+                }
+            }.semantics { contentDescription = if (way > 0) "Next" else "Previous" },
+        Alignment.Center,
+    ) {
+        Canvas(Modifier.size(if (plain) 22.dp else 24.dp).graphicsLayer { translationX = leap.value * way * 5.dp.toPx(); scaleX = way.toFloat() }) {
+            val u = size.width / 24
+            val round = Stroke(3.2f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            // Drawn with a thick round line around it, so its corners are soft.
+            val arrow = Path().apply { moveTo(5.2f * u, 5.6f * u); lineTo(14.6f * u, 12 * u); lineTo(5.2f * u, 18.4f * u); close() }
+            drawPath(arrow, ink)
+            drawPath(arrow, ink, style = round)
+            drawLine(ink, Offset(20 * u, 5.4f * u), Offset(20 * u, 18.6f * u), 3.2f * u, StrokeCap.Round)
+        }
     }
 }
 
 /** The cover's colors, spread over the screen. A tiny picture drawn large is already a blur. */
 @Composable
-private fun Ambient(song: Song) {
+private fun Ambient(song: Song, motion: Boolean) {
     val context = LocalContext.current
-    val dots = remember(song.id) { ImageRequest.Builder(context).data(song.cover).size(12).allowHardware(false).build() }
-    AsyncImage(dots, null, Modifier.fillMaxSize().alpha(0.42f), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High)
+    Crossfade(song, animationSpec = tween(if (motion) 350 else 0), label = "colors") { s ->
+        val dots = remember(s.id) { ImageRequest.Builder(context).data(s.cover).size(12).allowHardware(false).build() }
+        AsyncImage(dots, null, Modifier.fillMaxSize(), alpha = 0.42f, contentScale = ContentScale.Crop, filterQuality = FilterQuality.High)
+    }
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Wubz.Background.copy(alpha = 0.35f), 0.6f to Wubz.Background.copy(alpha = 0.55f), 1f to Wubz.Background)))
 }
 
@@ -223,40 +275,6 @@ private fun Switcher(model: AppModel) {
             Pill("Play now", selected = true) { model.play(p.songs, p.songs[0], p.name); close(null) }
         }
     }
-}
-
-/** The cover; swipe it to change songs. The new one slides in from the side it comes from. */
-@Composable
-private fun SwipeCover(model: AppModel, song: Song, cover: Modifier) = BoxWithConstraints(Modifier.fillMaxSize(), Alignment.Center) {
-    val side = minOf(maxWidth, maxHeight, 460.dp)
-    val far = with(LocalDensity.current) { side.toPx() } / 4
-    val drag = remember { Animatable(0f) }
-    val moves = rememberCoroutineScope()
-    var forward by remember { mutableStateOf(true) }
-    var last by remember { mutableIntStateOf(model.index) }
-    if (model.index != last) {
-        forward = model.index > last || model.index == 0
-        last = model.index
-    }
-    val speed = if (model.settings.motion) 300 else 0
-    AnimatedContent(
-        song,
-        Modifier.size(side).graphicsLayer { translationX = drag.value }.draggable(
-            rememberDraggableState { by -> moves.launch { drag.snapTo(drag.value + by) } },
-            Orientation.Horizontal,
-            onDragStopped = {
-                if (drag.value < -far) model.next() else if (drag.value > far) model.previousSong()
-                moves.launch { drag.animateTo(0f, spring()) }
-            },
-        ),
-        transitionSpec = {
-            val way = if (forward) 1 else -1
-            (slideInHorizontally(tween(speed)) { it * way } + fadeIn(tween(speed))) togetherWith
-                (slideOutHorizontally(tween(speed)) { -it * way } + fadeOut(tween(speed)))
-        },
-        contentKey = { it.id },
-        label = "cover",
-    ) { Cover(it, if (it.id == song.id) cover else Modifier, large = true) }
 }
 
 @Composable

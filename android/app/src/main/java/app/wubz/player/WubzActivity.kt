@@ -14,6 +14,7 @@ class WubzActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        Problems.watch(this)
         fastestScreen(this)
         val opening = !opened
         opened = true

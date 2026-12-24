@@ -52,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableDoubleState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -159,7 +161,7 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
     val screens = rememberSaveableStateHolder()
     val behindBar = rememberHazeState()
     val behindSheet = rememberHazeState()
-    val speed = if (settings.motion) 300 else 0
+    val speed = if (settings.motion) 240 else 0
     fun open(p: Page) { if (pages.lastOrNull() != p) pages = pages + p; playerOpen = false }
     fun back() { pages = pages.dropLast(1) }
 
@@ -171,19 +173,34 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
 
     BackHandler(pages.isNotEmpty() || tab != Tab.Home) { if (pages.isNotEmpty()) back() else tab = Tab.Home }
 
-    val songs = SongActions(
-        model::play, menu = { s -> sheet = { SongMenu(model, s) } }, open = ::open, sheet = { sheet = it },
-        currentId = model.song?.id, likes = remember(likes) { likes.map { it.id }.toSet() }, compact = settings.compact,
-    )
+    // One for good: a new one would build every screen again, in the middle of an animation.
+    val liked = remember { derivedStateOf { likes.map { it.id }.toSet() } }
+    val songs = remember(model) {
+        SongActions(
+            model::play, menu = { s -> sheet = { SongMenu(model, s) } }, open = ::open, sheet = { sheet = it },
+            current = { model.song?.id }, liked = { liked.value }, tight = { settings.compact },
+        )
+    }
+    val glassBar = remember(settings.glass) { Glass(behindBar, settings.glass) }
+    val glassSheet = remember(settings.glass) { Glass(behindSheet, settings.glass) }
+    // Once the player fills the screen, nothing behind it needs to be drawn.
+    var hidden by remember { mutableStateOf(false) }
+    LaunchedEffect(playerOpen) {
+        hidden = false
+        if (playerOpen) {
+            delay(700)
+            hidden = true
+        }
+    }
     val space = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (model.song != null) 164.dp else 92.dp
     CompositionLocalProvider(LocalSongs provides songs, LocalBottomSpace provides space) {
         Box(Modifier.fillMaxSize().background(Wubz.Background)) {
             SharedTransitionLayout(Modifier.fillMaxSize().hazeSource(behindSheet)) Shared@{
               Box(Modifier.fillMaxSize()) {
-                CompositionLocalProvider(LocalGlass provides Glass(behindBar, settings.glass)) {
+                CompositionLocalProvider(LocalGlass provides glassBar) {
                     AnimatedContent(
                         Place(tab, pages.lastOrNull(), pages.size),
-                        Modifier.fillMaxSize().hazeSource(behindBar).background(Wubz.Background),
+                        Modifier.fillMaxSize().drawWithContent { if (!hidden || !playerOpen || model.song == null) drawContent() }.hazeSource(behindBar).background(Wubz.Background),
                         transitionSpec = {
                             val page = if (targetState.depth > initialState.depth) targetState.page else initialState.page
                             if (settings.motion && targetState.depth != initialState.depth && (page as? Page.Songs)?.morph != null) {
@@ -198,7 +215,7 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
                         },
                         label = "screen",
                     ) { at ->
-                        CompositionLocalProvider(LocalMorph provides if (settings.motion) Morph(this@Shared, this) else null) {
+                        CompositionLocalProvider(LocalMorph provides remember(this@Shared, this, settings.motion) { if (settings.motion) Morph(this@Shared, this) else null }) {
                         Box(Modifier.fillMaxSize().statusBarsPadding()) {
                             when (val open = at.page) {
                                 is Page.Songs -> CollectionScreen(open.collection, model, open.morph, ::back)
@@ -221,7 +238,8 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
                         }
                     }
                     Column(
-                        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(10.dp).widthIn(max = 560.dp),
+                        Modifier.align(Alignment.BottomCenter).drawWithContent { if (!hidden || !playerOpen || model.song == null) drawContent() }
+                            .navigationBarsPadding().padding(10.dp).widthIn(max = 560.dp),
                         Arrangement.spacedBy(8.dp),
                     ) {
                         model.song?.let { song ->
@@ -246,7 +264,7 @@ fun WubzApp(model: AppModel, opening: Boolean) = WubzTheme(model.settings) {
                 }
               }
             }
-            CompositionLocalProvider(LocalGlass provides Glass(behindSheet, settings.glass)) {
+            CompositionLocalProvider(LocalGlass provides glassSheet) {
                 // Keeps what it shows while it slides away.
                 var shown by remember { mutableStateOf<Sheet?>(null) }
                 // The model holds the offer, so it stays when Android makes the window again, as after a turn of the phone.
@@ -362,7 +380,7 @@ private fun MiniPlayer(model: AppModel, song: Song, cover: Modifier, onOpen: () 
             }
             Row {
                 PlayPause(model, 28)
-                IconAction(Icons.Next, "Next", onClick = model::next)
+                SkipButton(1, plain = true, onClick = model::next)
             }
         }
         Progress(model)

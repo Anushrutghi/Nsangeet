@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
+import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
@@ -63,7 +65,12 @@ fun Song.toMediaItem(part: Hook? = null): MediaItem = MediaItem.Builder()
     }
     .build()
 
-fun MediaItem.toSong(): Song? = mediaMetadata.extras?.getString(SONG)?.let { Song.fromJson(JSONObject(it)) }
+/** Queues are read often and can hold thousands of songs, so each is only worked out once. */
+private val known = LruCache<String, Song>(4000)
+
+fun MediaItem.toSong(): Song? = mediaMetadata.extras?.getString(SONG)?.let { text ->
+    known.get(text) ?: Song.fromJson(JSONObject(text)).also { known.put(text, it) }
+}
 
 /** Where in the song this item starts, in seconds: not 0 for the parts that Remix plays. */
 val MediaItem.startsAt get() = clippingConfiguration.startPositionMs / 1000.0
@@ -97,6 +104,9 @@ object Extras {
 
     /** Id of the chosen speaker; null lets the phone decide. Speakers come and go, so it isn't saved. */
     val speaker = MutableStateFlow<Int?>(null)
+
+    /** The song has no stereo, so its singer can't be taken out. */
+    val mono = MutableStateFlow(false)
 
     val levels: StateFlow<FloatArray> get() = _levels
     internal val _levels = MutableStateFlow(FloatArray(Levels.BARS))
@@ -133,9 +143,12 @@ class PlaybackService : MediaSessionService() {
     private var hooks: Job? = null
     private var similar: Job? = null
     private var failures = 0
+    private var tempo: Job? = null
+    private var savedQueue: List<Song>? = null
 
     override fun onCreate() {
         super.onCreate()
+        Problems.watch(this)
         store = Store.get(this)
         settings = Settings.get(this)
         cache = SongCache.get(this)
@@ -153,8 +166,8 @@ class PlaybackService : MediaSessionService() {
             player.setMediaItems(saved.map { playable(it.toMediaItem()) }, store.index().coerceIn(saved.indices), store.position())
         }
         settings.nowPlaying(player.currentMediaItem?.toSong()?.id)
-        applySettings()
-        settings.onChange = ::applySettings
+        applySettings(slowly = false)
+        settings.onChange = { applySettings(slowly = true) }
         player.addListener(Events())
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, WubzActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
@@ -186,7 +199,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun newPlayer(main: Boolean): ExoPlayer {
-        val shaper = FxProcessor({ Extras._levels.subscriptionCount.value > 0 }, if (main) { l -> Extras._levels.value = l } else null)
+        val shaper = FxProcessor({ Extras._levels.subscriptionCount.value > 0 }, { if (main) Extras.mono.value = it }, if (main) { l -> Extras._levels.value = l } else null)
         shapers += shaper
         shaper.fx = settings.fx
         return ExoPlayer.Builder(this, FxRenderers(this, shaper))
@@ -214,17 +227,22 @@ class PlaybackService : MediaSessionService() {
         fader.follow(change)
     }
 
-    private fun applySettings() = applySettings(both = true)
-
-    /** Not [both]: a song that is fading out keeps its own sound. */
-    private fun applySettings(both: Boolean) {
+    /**
+     * Not [both]: a song that is fading out keeps its own sound. [slowly]: a new speed waits until the slider
+     * rests, because the player starts its sound anew for each one.
+     */
+    private fun applySettings(both: Boolean = true, slowly: Boolean) {
         (if (both) shapers else shapers.take(1)).forEach { it.fx = settings.fx }
+        tempo?.cancel()
         val sound = PlaybackParameters(settings.speed, settings.pitch)
         val change = { it: ExoPlayer ->
             if (it.playbackParameters != sound) it.playbackParameters = sound
-            it.skipSilenceEnabled = settings.skipSilence
+            if (it.skipSilenceEnabled != settings.skipSilence) it.skipSilenceEnabled = settings.skipSilence
         }
-        if (both) onBoth(change) else change(player)
+        if (slowly && player.playbackParameters != sound) tempo = scope.launch {
+            delay(180)
+            if (both) onBoth(change) else change(player)
+        } else if (both) onBoth(change) else change(player)
         player.setHandleAudioBecomingNoisy(settings.pauseOnUnplug)
     }
 
@@ -282,7 +300,12 @@ class PlaybackService : MediaSessionService() {
     private inner class Events : Player.Listener {
         override fun onEvents(p: Player, events: Player.Events) {
             if (events.contains(Player.EVENT_TIMELINE_CHANGED) && Extras.party.value == null) {
-                store.saveQueue(List(p.mediaItemCount) { p.getMediaItemAt(it).toSong() }.filterNotNull())
+                // This also comes when only a song's length became known.
+                val queue = List(p.mediaItemCount) { p.getMediaItemAt(it).toSong() }.filterNotNull()
+                if (queue != savedQueue) {
+                    savedQueue = queue
+                    store.saveQueue(queue)
+                }
             }
             if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) fader.setPlaying(p.playWhenReady)
             if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
@@ -299,7 +322,7 @@ class PlaybackService : MediaSessionService() {
                 Extras.loop.value = null
                 Extras.played.value = 0
                 settings.nowPlaying(p.currentMediaItem?.toSong()?.id)
-                applySettings(both = false)
+                applySettings(both = false, slowly = false)
                 Extras.party.value?.let { Extras.party.value = it.copy(count = it.count + 1) }
                 findHooksAhead()
                 addSimilarAtTheEnd()
@@ -399,8 +422,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun boomSoon() {
-        val sounds = drops ?: DropSounds().also { drops = it }
         scope.launch {
+            // Making them takes a moment, and some phones have no room for one more sound.
+            val sounds = drops ?: withContext(Dispatchers.Default) { runCatching { DropSounds() }.getOrNull() }?.also { drops = it } ?: return@launch
             sounds.rise()
             delay(1_750)
             if (player.isPlaying) sounds.boom()

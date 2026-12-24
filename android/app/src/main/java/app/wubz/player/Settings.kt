@@ -28,12 +28,20 @@ data class Sound(
     val voice: Float = 0f,
     val wide: Float = 0f,
     val equalizer: List<Float> = FLAT,
+    val tape: Float = 0f,
+    val radio: Float = 0f,
+    val water: Float = 0f,
+    /** Seconds for one round of [spin]. */
+    val turn: Float = 10f,
+    /** How much of its [Effect] is used: 0 to 1. */
+    val strength: Float = 1f,
     /** How many times the song plays before the next one. */
     val times: Int = 1,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("speed", speed.toDouble()).put("pitch", pitch.toDouble()).put("bass", bass.toDouble()).put("reverb", reverb.toDouble())
         .put("spin", spin.toDouble()).put("voice", voice.toDouble()).put("wide", wide.toDouble()).put("times", times)
+        .put("tape", tape.toDouble()).put("radio", radio.toDouble()).put("water", water.toDouble()).put("turn", turn.toDouble()).put("strength", strength.toDouble())
         .put("equalizer", JSONArray(equalizer.map { it.toDouble() }))
 
     companion object {
@@ -41,15 +49,28 @@ data class Sound(
             fun n(key: String, range: ClosedFloatingPointRange<Float>, default: Float = 0f) =
                 o.optDouble(key, default.toDouble()).toFloat().let { if (it.isNaN()) default else it.coerceIn(range) }
             val eq = o.optJSONArray("equalizer")?.let { a -> List(a.length()) { a.optDouble(it, 0.0).toFloat().coerceIn(-12f, 12f) } }
+            // Before 0.6.2 three effects were only a setting of the equalizer.
+            val old = OLD_CURVES[eq]
             return Sound(
                 n("speed", 0.5f..2f, 1f), n("pitch", 0.5f..1.5f, 1f), n("bass", 0f..12f), n("reverb", 0f..1f), n("spin", 0f..1f),
-                n("voice", 0f..1f), n("wide", 0f..1f), eq?.takeIf { it.size == FLAT.size } ?: FLAT, o.optInt("times", 1).coerceIn(1, 10),
+                n("voice", 0f..1f), n("wide", 0f..1f), eq?.takeIf { it.size == FLAT.size && old == null } ?: FLAT,
+                if (old == "tape") 1f else n("tape", 0f..1f), if (old == "radio") 1f else n("radio", 0f..1f), if (old == "water") 1f else n("water", 0f..1f),
+                n("turn", 4f..20f, 10f), n("strength", 0f..1f, 1f), o.optInt("times", 1).coerceIn(1, 10),
             )
         }
     }
 }
 
-/** One-tap sounds. Those with their own equalizer replace yours; the others leave it alone. */
+private val OLD_CURVES: Map<List<Float>?, String> = mapOf(
+    listOf(0f, 2f, 3f, 2f, 1f, 0f, -2f, -5f, -9f, -12f) to "tape",
+    listOf(3f, 4f, 3f, 0f, -5f, -10f, -12f, -12f, -12f, -12f) to "water",
+    listOf(-12f, -12f, -11f, -5f, 2f, 5f, 4f, -2f, -11f, -12f) to "radio",
+)
+
+/** An equalizer that the user made and named. */
+data class OwnEq(val name: String, val bands: List<Float>)
+
+/** One-tap sounds. They leave your equalizer alone. */
 enum class Effect(val label: String, val sound: Sound) {
     Normal("Normal", Sound()),
     Slowed("Slowed + reverb", Sound(0.85f, 0.85f, 2f, 0.45f)),
@@ -58,11 +79,23 @@ enum class Effect(val label: String, val sound: Sound) {
     Around("8D", Sound(reverb = 0.15f, spin = 1f)),
     Karaoke("Karaoke", Sound(voice = 1f)),
     Hall("Concert hall", Sound(reverb = 0.6f, wide = 0.5f)),
-    LoFi("Lo-fi", Sound(0.95f, 0.95f, 3f, 0.15f, equalizer = listOf(0f, 2f, 3f, 2f, 1f, 0f, -2f, -5f, -9f, -12f))),
-    Underwater("Underwater", Sound(reverb = 0.35f, equalizer = listOf(3f, 4f, 3f, 0f, -5f, -10f, -12f, -12f, -12f, -12f))),
-    Radio("Old radio", Sound(equalizer = listOf(-12f, -12f, -11f, -5f, 2f, 5f, 4f, -2f, -11f, -12f))),
+    LoFi("Lo-fi", Sound(0.95f, 0.95f, 3f, 0.15f, tape = 1f)),
+    Underwater("Underwater", Sound(reverb = 0.35f, water = 1f)),
+    Radio("Old radio", Sound(radio = 1f)),
     Deep("Deep voice", Sound(pitch = 0.8f)),
-    High("High voice", Sound(pitch = 1.3f)),
+    High("High voice", Sound(pitch = 1.3f));
+
+    /** This effect, [part] of the way from the plain song. */
+    fun at(part: Float): Sound {
+        if (this == Normal) return sound
+        fun near(plain: Float, full: Float) = Math.round((plain + (full - plain) * part) * 100) / 100f
+        return sound.run {
+            Sound(
+                near(1f, speed), near(1f, pitch), near(0f, bass), near(0f, reverb), near(0f, spin), near(0f, voice), near(0f, wide),
+                tape = near(0f, tape), radio = near(0f, radio), water = near(0f, water), strength = part,
+            )
+        }
+    }
 }
 
 /** The user's choices, saved as they change. Screens that read one update when it does. */
@@ -118,6 +151,7 @@ class Settings private constructor(context: Context) {
     var sound: Sound
         get() = songSounds[songId] ?: general
         set(value) {
+            if (value == sound) return
             val id = songId
             if (id != null && id in songSounds) {
                 songSounds = songSounds + (id to value)
@@ -168,11 +202,15 @@ class Settings private constructor(context: Context) {
         prefs.edit { putString("nudges", JSONObject(nudges).toString()) }
     }
 
+    /** Off: songs sound as they were made, and what was chosen waits. */
+    var effectsOn by saved("effectsOn", true)
+
+    /** What is heard. With effects off, a speed that came with an effect goes too, and one you chose stays. */
     var speed: Float
-        get() = sound.speed
+        get() = sound.speed.let { if (!effectsOn && effect?.sound?.speed.let { s -> s != null && s != 1f }) 1f else it }
         set(v) { sound = sound.copy(speed = v) }
     var pitch: Float
-        get() = sound.pitch
+        get() = if (effectsOn) sound.pitch else 1f
         set(v) { sound = sound.copy(pitch = v) }
 
     /** While held, songs sound as they were made. */
@@ -208,23 +246,42 @@ class Settings private constructor(context: Context) {
     var remixSeconds by saved("remixSeconds", 45f)
     var dropSounds by saved("dropSounds", true)
 
-    val fx get() = sound.run { if (original) Fx(even = even) else Fx(equalizer, bass, reverb, spin, voice, wide, even) }
+    val fx get() = sound.run { if (original || !effectsOn) Fx(even = even) else Fx(equalizer, bass, reverb, spin, voice, wide, even, tape, radio, water, turn) }
 
     /** Called after any change, so the player can follow. */
     var onChange: (() -> Unit)? = null
 
-    fun apply(preset: Effect) {
+    fun apply(preset: Effect, part: Float = 1f) {
         val now = sound
-        val borrowed = Effect.entries.any { it.sound.equalizer != FLAT && it.sound.equalizer == now.equalizer }
-        val eq = if (preset.sound.equalizer != FLAT || borrowed) preset.sound.equalizer else now.equalizer
-        sound = preset.sound.copy(equalizer = eq, times = now.times)
+        sound = preset.at(part).copy(equalizer = now.equalizer, turn = now.turn, times = now.times)
+        if (!effectsOn) effectsOn = true
     }
 
     val effect: Effect?
         get() {
-            val now = sound.copy(times = 1)
-            return Effect.entries.find { it.sound == now } ?: Effect.entries.find { it.sound.equalizer == FLAT && it.sound == now.copy(equalizer = FLAT) }
+            val now = sound.copy(equalizer = FLAT, turn = 10f, times = 1)
+            return Effect.entries.find { it.at(now.strength) == now }
         }
+
+    /** Equalizers the user saved, newest last. */
+    var ownEqs by mutableStateOf(runCatching { eqsFromJson(JSONArray(prefs.getString("ownEqs", null) ?: "[]")) }.getOrDefault(emptyList()))
+        private set
+
+    /** Saves the equalizer as it is now. The same name again replaces the old one. */
+    fun saveEq(name: String) {
+        val clean = name.trim().take(24)
+        if (clean.isNotEmpty()) keepEqs(ownEqs.filter { it.name != clean } + OwnEq(clean, sound.equalizer))
+    }
+
+    fun removeEq(name: String) = keepEqs(ownEqs.filter { it.name != name })
+
+    /** Adds those of a backup, keeping what is here. */
+    fun addEqs(more: List<OwnEq>) = keepEqs((ownEqs + more).distinctBy { it.name })
+
+    private fun keepEqs(all: List<OwnEq>) {
+        ownEqs = all.takeLast(30)
+        prefs.edit { putString("ownEqs", eqsToJson(ownEqs).toString()) }
+    }
 
     private inline fun <reified E : Enum<E>> choice(key: String, default: E): ReadWriteProperty<Any?, E> {
         val first = prefs.getString(key, null)?.let { name -> enumValues<E>().find { it.name == name } } ?: default
@@ -262,6 +319,15 @@ class Settings private constructor(context: Context) {
 
         fun nudgesFromJson(o: JSONObject): Map<String, Double> =
             o.keys().asSequence().map { it to o.optDouble(it, 0.0) }.filter { (_, v) -> v.isFinite() && kotlin.math.abs(v) <= MOST_NUDGE }.toMap()
+
+        fun eqsToJson(eqs: List<OwnEq>) = JSONArray(eqs.map { e -> JSONObject().put("name", e.name).put("bands", JSONArray(e.bands.map { it.toDouble() })) })
+
+        fun eqsFromJson(a: JSONArray): List<OwnEq> = List(a.length()) { a.optJSONObject(it) }.filterNotNull().mapNotNull { o ->
+            val bands = o.optJSONArray("bands") ?: return@mapNotNull null
+            val name = o.optString("name").trim().take(24)
+            if (name.isEmpty() || bands.length() != FLAT.size) return@mapNotNull null
+            OwnEq(name, List(FLAT.size) { i -> bands.optDouble(i, 0.0).toFloat().let { if (it.isNaN()) 0f else it.coerceIn(-12f, 12f) } })
+        }
 
         fun soundsToJson(sounds: Map<String, Sound>) = JSONObject().apply { sounds.forEach { (id, sound) -> put(id, sound.toJson()) } }
 

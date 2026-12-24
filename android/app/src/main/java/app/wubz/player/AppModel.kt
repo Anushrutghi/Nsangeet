@@ -92,7 +92,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun readQueue(p: Player) {
-        queue = List(p.mediaItemCount) { p.getMediaItemAt(it).toSong() }.filterNotNull()
+        val now = List(p.mediaItemCount) { p.getMediaItemAt(it).toSong() }.filterNotNull()
+        if (now != queue) queue = now
     }
 
     /** Fills the screens without a player, for tests that look at them. */
@@ -104,7 +105,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun read(p: Player) {
-        index = p.currentMediaItemIndex
+        val to = p.currentMediaItemIndex
+        if (to != index) {
+            // A song that ended by itself always goes on.
+            if (!asked) heading = if (to < index && to > 0) -1 else 1
+            asked = false
+        }
+        index = to
         song = queue.getOrNull(index)
         playing = p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playerError == null
         loading = playing && p.playbackState == Player.STATE_BUFFERING
@@ -249,10 +256,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         p.play()
     }
 
-    fun next() = moveTo { it.seekToNextMediaItem() }
-    fun previous() = moveTo { it.seekToPrevious() }
-    fun previousSong() = moveTo { it.seekToPreviousMediaItem() }
-    fun jumpTo(i: Int) = moveTo { it.seekToDefaultPosition(i); it.play() }
+    /** Which way the user went last: 1 to later songs, -1 back. */
+    var heading = 1
+        private set
+    private var asked = false
+
+    private fun head(way: Int) {
+        heading = way
+        asked = true
+    }
+
+    /** The song [by] places further, as the player would go there. */
+    fun neighbour(by: Int): Song? {
+        val i = index + by
+        return if (repeat == Player.REPEAT_MODE_ALL && queue.size > 1) queue[i.mod(queue.size)] else queue.getOrNull(i)
+    }
+
+    fun next() { head(1); moveTo { it.seekToNextMediaItem() } }
+    fun previous() { head(-1); moveTo { it.seekToPrevious() } }
+    fun previousSong() { head(-1); moveTo { it.seekToPreviousMediaItem() } }
+    fun jumpTo(i: Int) = moveTo { head(if (i < index) -1 else 1); it.seekToDefaultPosition(i); it.play() }
     fun seek(seconds: Double) = moveTo { it.seekTo((seconds * 1000).toLong()) }
 
     private fun moveTo(step: (Player) -> Unit) {
@@ -326,12 +349,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Everything of the user's in one file; the website reads it too. */
     fun backup() = JSONObject(store.backup()).put("sounds", Settings.soundsToJson(settings.songSounds))
-        .put("nudges", JSONObject(settings.nudges)).toString()
+        .put("nudges", JSONObject(settings.nudges)).put("equalizers", Settings.eqsToJson(settings.ownEqs)).toString()
 
     fun restore(text: String) {
         store.restore(text, catalog.songs)
         JSONObject(text).optJSONObject("sounds")?.let { settings.addSongSounds(Settings.soundsFromJson(it)) }
         JSONObject(text).optJSONObject("nudges")?.let { settings.addNudges(Settings.nudgesFromJson(it)) }
+        JSONObject(text).optJSONArray("equalizers")?.let { settings.addEqs(Settings.eqsFromJson(it)) }
     }
 
     fun artist(song: Song) = catalog.artists.find { it.name == song.mainArtist }

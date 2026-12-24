@@ -29,9 +29,12 @@ class DropSounds {
 
     private fun play(track: AudioTrack) {
         if (track.state != AudioTrack.STATE_INITIALIZED) return
-        track.stop()
-        track.reloadStaticData()
-        track.play()
+        // The phone can take a sound away at any time; the music matters more.
+        runCatching {
+            track.stop()
+            track.reloadStaticData()
+            track.play()
+        }
     }
 
     private fun track(seconds: Double, wave: (Double, Double) -> Double): AudioTrack {
