@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { formatTime, hasArtist, thumb, type Track } from "../lib/catalog";
 import { isFile } from "../lib/files";
 import { addToPlaylist, createPlaylist, userStore } from "../lib/userdata";
-import { CloseIcon, GripIcon, HeartIcon, MoreIcon, PlayIcon, PlayNextIcon, PlusIcon, QueueIcon, RadioIcon, ShareIcon, ShuffleIcon } from "./icons";
+import { CloseIcon, HeartIcon, MoreIcon, PlayIcon, PlayNextIcon, PlusIcon, QueueIcon, RadioIcon, ShareIcon, ShuffleIcon } from "./icons";
 
 export type Actions = {
   play: (list: Track[], t: Track, from: string) => void;
@@ -82,17 +82,21 @@ export function Dialog({ title, onClose, children }: { title?: string; onClose: 
 }
 
 /** A short message at the bottom of the screen. */
-export function toast(text: string) {
-  window.dispatchEvent(new CustomEvent("wubz-toast", { detail: text }));
+type Note = { text: string; action?: { label: string; run: () => void } };
+export function toast(text: string, action?: Note["action"]) {
+  window.dispatchEvent(new CustomEvent<Note>("wubz-toast", { detail: { text, action } }));
 }
 export function Toasts() {
-  const [text, setText] = useState("");
+  const [note, setNote] = useState<Note>({ text: "" });
+  const [on, setOn] = useState(false);
   useEffect(() => {
     let timer = 0;
     const show = (e: Event) => {
-      setText((e as CustomEvent<string>).detail);
+      const next = (e as CustomEvent<Note>).detail;
+      setNote(next);
+      setOn(true);
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => setText(""), 2600);
+      timer = window.setTimeout(() => setOn(false), next.action ? 5000 : 2600);
     };
     window.addEventListener("wubz-toast", show);
     return () => {
@@ -101,8 +105,19 @@ export function Toasts() {
     };
   }, []);
   return (
-    <div className="toast" role="status" data-on={!!text}>
-      {text}
+    <div className="toast" role="status" data-on={on}>
+      {note.text}
+      {on && note.action && (
+        <button
+          type="button"
+          onClick={() => {
+            note.action!.run();
+            setOn(false);
+          }}
+        >
+          {note.action.label}
+        </button>
+      )}
     </div>
   );
 }
@@ -164,7 +179,7 @@ export function AddToPlaylist({ tracks, onClose }: { tracks: Track[]; onClose: (
   );
 }
 
-function TrackMenu({ track, onClose }: { track: Track; onClose: () => void }) {
+function TrackMenu({ track, onClose, onRemove }: { track: Track; onClose: () => void; onRemove?: () => void }) {
   const a = useActions();
   const liked = useContext(LikesCtx).has(track.id);
   const [adding, setAdding] = useState(false);
@@ -192,6 +207,11 @@ function TrackMenu({ track, onClose }: { track: Track; onClose: () => void }) {
       <button type="button" onClick={() => setAdding(true)}>
         <QueueIcon size={20} /> Add to playlist
       </button>
+      {onRemove && (
+        <button type="button" onClick={run(onRemove)}>
+          <CloseIcon size={20} /> Remove from this list
+        </button>
+      )}
       <button type="button" onClick={run(() => a.radio(track))}>
         <RadioIcon /> Start song radio
       </button>
@@ -218,10 +238,12 @@ type RowProps = {
   from: string;
   index?: number;
   extra?: React.ReactNode;
+  /** For the menu, in lists that songs can be taken out of. */
+  onRemove?: () => void;
 };
 
 /** List item: artwork, title, artist · language, overflow menu. */
-export const TrackRow = memo(function TrackRow({ track, list, from, index, extra }: RowProps) {
+export const TrackRow = memo(function TrackRow({ track, list, from, index, extra, onRemove }: RowProps) {
   const a = useActions();
   const now = useContext(NowCtx) === track.id;
   const liked = useContext(LikesCtx).has(track.id);
@@ -249,7 +271,7 @@ export const TrackRow = memo(function TrackRow({ track, list, from, index, extra
         <button type="button" className="icon-btn" aria-label="More options" onClick={() => setMenu(true)}>
           <MoreIcon size={22} />
         </button>
-        {menu && <TrackMenu track={track} onClose={() => setMenu(false)} />}
+        {menu && <TrackMenu track={track} onRemove={onRemove} onClose={() => setMenu(false)} />}
       </span>
     </div>
   );
@@ -319,71 +341,6 @@ export function PlayRow({ tracks, from, children }: { tracks: Track[]; from: str
         <ShuffleIcon size={18} /> Shuffle
       </button>
       {children}
-    </div>
-  );
-}
-
-const ROW = 64;
-
-/** Songs you can drag into a new order, or move with the arrow keys on the handle. */
-export function SortableRows({ tracks, from, onChange }: { tracks: Track[]; from: string; onChange: (t: Track[]) => void }) {
-  const [drag, setDrag] = useState<{ from: number; y: number; dy: number } | null>(null);
-  const to = drag && Math.min(tracks.length - 1, Math.max(0, drag.from + Math.round(drag.dy / ROW)));
-  const move = (i: number, j: number) => {
-    if (i === j || j < 0 || j >= tracks.length) return;
-    const next = [...tracks];
-    next.splice(j, 0, ...next.splice(i, 1));
-    onChange(next);
-  };
-  return (
-    <div className="list sortable">
-      {tracks.map((t, i) => {
-        let y = 0;
-        if (drag && to != null) {
-          if (i === drag.from) y = drag.dy;
-          else if (i > drag.from && i <= to) y = -ROW;
-          else if (i < drag.from && i >= to) y = ROW;
-        }
-        return (
-          <div key={t.id} className={drag?.from === i ? "held" : ""} style={y ? { transform: `translateY(${y}px)` } : undefined}>
-            <TrackRow
-              track={t}
-              list={tracks}
-              from={from}
-              extra={
-                <>
-                  <button type="button" className="icon-btn" aria-label={`Remove ${t.title}`} onClick={() => onChange(tracks.filter((x) => x !== t))}>
-                    <CloseIcon size={18} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn grip"
-                    aria-label={`Move ${t.title}. Use the up and down arrow keys.`}
-                    onKeyDown={(e) => {
-                      const by = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
-                      if (!by) return;
-                      e.preventDefault();
-                      move(i, i + by);
-                    }}
-                    onPointerDown={(e) => {
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      setDrag({ from: i, y: e.clientY, dy: 0 });
-                    }}
-                    onPointerMove={(e) => drag && setDrag({ ...drag, dy: e.clientY - drag.y })}
-                    onPointerUp={() => {
-                      if (drag && to != null) move(drag.from, to);
-                      setDrag(null);
-                    }}
-                    onPointerCancel={() => setDrag(null)}
-                  >
-                    <GripIcon />
-                  </button>
-                </>
-              }
-            />
-          </div>
-        );
-      })}
     </div>
   );
 }

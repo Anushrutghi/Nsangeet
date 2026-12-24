@@ -3,7 +3,8 @@
 import { useState } from "react";
 import type { Track } from "../lib/catalog";
 import { getEngine, useEngine } from "../lib/engine";
-import { AddToPlaylist, SectionHead, SortableRows, TrackRow } from "./ui";
+import { SortableRows } from "./Sortable";
+import { AddToPlaylist, SectionHead, TrackRow } from "./ui";
 
 /** Songs you queued, which can be reordered, then what the current list plays next. */
 export default function QueueView({ from }: { from: string }) {
@@ -22,7 +23,7 @@ export default function QueueView({ from }: { from: string }) {
               Clear
             </button>
           </SectionHead>
-          <SortableRows tracks={s.queue} from="Queue" onChange={(q) => engine.setQueue(q)} />
+          <SortableRows tracks={s.queue} from="Queue" handles onEdit={(change) => engine.setQueue(change(engine.getSnapshot().queue))} />
         </section>
       )}
       <section className="section">

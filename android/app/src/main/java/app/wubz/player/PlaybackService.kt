@@ -92,6 +92,8 @@ object Extras {
 
     /** When the sleep timer ends, on [SystemClock.elapsedRealtime]'s clock. */
     val sleepAt = MutableStateFlow<Long?>(null)
+    /** The minutes that were chosen for it. */
+    var sleepFor = 0
 
     /** Id of the chosen speaker; null lets the phone decide. Speakers come and go, so it isn't saved. */
     val speaker = MutableStateFlow<Int?>(null)

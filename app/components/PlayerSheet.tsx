@@ -202,6 +202,16 @@ function Switcher({ playlists, onClose }: { playlists: Playlist[]; onClose: () =
   );
 }
 
+/** Lit while the sleep timer runs. */
+function SleepButton({ onClick }: { onClick: () => void }) {
+  const on = !!useEngine().sleepAt;
+  return (
+    <button type="button" className={`icon-btn ${on ? "on" : ""}`} aria-label={on ? "Speed and sleep timer, timer is on" : "Speed and sleep timer"} onClick={onClick}>
+      <MoonIcon />
+    </button>
+  );
+}
+
 function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound, playlists, video, onVideo, onClose }: Props) {
   // Phones show one thing at a time; wide screens always show lyrics or the list beside the cover.
   const [pane, setPane] = useState<Pane>("none");
@@ -262,9 +272,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
             <button type="button" className="icon-btn" aria-label="Start song radio" onClick={() => a.radio(track)}>
               <RadioIcon />
             </button>
-            <button type="button" className="icon-btn" aria-label="Speed and sleep timer" onClick={() => setBox("tune")}>
-              <MoonIcon />
-            </button>
+            <SleepButton onClick={() => setBox("tune")} />
             <button type="button" className="icon-btn" aria-label="Share" disabled={isFile(track)} onClick={() => void share(track.title, `https://youtu.be/${track.videoIds[0]}`)}>
               <ShareIcon />
             </button>

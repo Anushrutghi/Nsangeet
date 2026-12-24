@@ -134,7 +134,11 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Mo
             ) { shown -> Box(Modifier.fillMaxSize(), Alignment.Center) { when (shown) {
                 Pane.Cover -> if (video) VideoPane(model, song) else SwipeCover(model, song, cover)
                 Pane.Sound -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { SoundPanel(model.settings, model) }
-                Pane.UpNext -> LazyColumn(Modifier.fillMaxSize()) { queue(model) }
+                Pane.UpNext -> {
+                    val list = rememberLazyListState()
+                    val sorter = rememberQueueSorter(model, list)
+                    LazyColumn(Modifier.fillMaxSize(), list) { queue(model, sorter) }
+                }
                 Pane.Lyrics -> LyricsPane(model, song)
             } } }
         }
@@ -165,7 +169,8 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Mo
             if (pane == Pane.Cover) Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.SpaceBetween) {
                 IconAction(Icons.Plus, "Add to playlist", Wubz.Dim) { actions.sheet { AddToPlaylist(model, listOf(song)) } }
                 IconAction(Icons.Radio, "Start song radio", Wubz.Dim, 22) { model.radio(song) }
-                IconAction(Icons.Moon, "Speed and sleep timer", Wubz.Dim, 22) { actions.sheet { SheetTitle("Speed and sleep"); SpeedChoice(model.settings); SleepTimer() } }
+                val sleep by Extras.sleepAt.collectAsStateWithLifecycle()
+                IconAction(Icons.Moon, if (sleep == null) "Speed and sleep timer" else "Speed and sleep timer, timer is on", if (sleep == null) Wubz.Dim else Wubz.AccentText, 22) { actions.sheet { SheetTitle("Speed and sleep"); SpeedChoice(model.settings); SleepTimer() } }
                 IconAction(Icons.Share, "Share", Wubz.Dim, 22) { share(context, song.title, "https://youtu.be/${song.videoIds[0]}") }
             }
             Row(Modifier.fillMaxWidth(), Arrangement.Center) {

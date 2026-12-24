@@ -14,7 +14,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,7 +32,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,11 +47,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -64,16 +59,11 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -81,7 +71,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 
@@ -160,7 +149,7 @@ fun IconAction(icon: ImageVector, label: String, tint: Color = Wubz.Text, size: 
 fun SongRow(
     song: Song, onClick: () -> Unit, modifier: Modifier = Modifier,
     playing: Boolean = LocalSongs.current.currentId == song.id,
-    index: Int? = null, extra: (@Composable () -> Unit)? = null,
+    index: Int? = null, onMenu: (() -> Unit)? = null, extra: (@Composable () -> Unit)? = null,
 ) {
     val songs = LocalSongs.current
     Row(
@@ -183,7 +172,7 @@ fun SongRow(
                 OneLine(song.artist, Wubz.Dim, 13)
             }
         }
-        if (extra != null) extra() else IconAction(Icons.More, "More options for ${song.title}", Wubz.Dim) { songs.menu(song) }
+        if (extra != null) extra() else IconAction(Icons.More, "More options for ${song.title}", Wubz.Dim) { if (onMenu != null) onMenu() else songs.menu(song) }
     }
 }
 
@@ -326,46 +315,6 @@ fun AddToPlaylist(model: AppModel, songs: List<Song>) {
     }
 }
 
-/** Songs that can be dragged into a new order by their handle, or taken out. */
-fun LazyListScope.sortableSongs(songs: List<Song>, play: (Int) -> Unit, onMove: (Int, Int) -> Unit, onRemove: (Int) -> Unit) {
-    // A queue can hold a song twice.
-    val seen = mutableMapOf<String, Int>()
-    val keys = songs.map { s -> "sort-${s.id}-${seen.merge(s.id, 1, Int::plus)}" }
-    items(songs.size, key = { keys[it] }) { i ->
-        val song = songs[i]
-        val at by rememberUpdatedState(i)
-        val last by rememberUpdatedState(songs.lastIndex)
-        val move by rememberUpdatedState(onMove)
-        var height by remember { mutableIntStateOf(1) }
-        var dy by remember { mutableFloatStateOf(0f) }
-        var held by remember { mutableStateOf(false) }
-        SongRow(
-            song, onClick = { play(i) },
-            Modifier.zIndex(if (held) 1f else 0f).graphicsLayer { translationY = dy }
-                .background(if (held) Wubz.Raised else Color.Transparent).onSizeChanged { height = it.height },
-        ) {
-            IconAction(Icons.Close, "Remove ${song.title}", Wubz.Dim, 18) { onRemove(i) }
-            Box(
-                Modifier.size(36.dp, 48.dp).semantics(mergeDescendants = true) {
-                    contentDescription = "Move ${song.title}"
-                    customActions = listOf(
-                        CustomAccessibilityAction("Move up") { if (at > 0) move(at, at - 1); true },
-                        CustomAccessibilityAction("Move down") { if (at < last) move(at, at + 1); true },
-                    )
-                }.pointerInput(Unit) {
-                    detectDragGestures(onDragStart = { held = true }, onDragEnd = { held = false; dy = 0f }, onDragCancel = { held = false; dy = 0f }) { change, by ->
-                        change.consume()
-                        dy += by.y
-                        if (dy > height / 2 && at < last) { move(at, at + 1); dy -= height }
-                        else if (dy < -height / 2 && at > 0) { move(at, at - 1); dy += height }
-                    }
-                },
-                Alignment.Center,
-            ) { Icon(Icons.Grip, null, Modifier.size(20.dp), Wubz.Dim) }
-        }
-    }
-}
-
 /** Sends a link to another app. */
 fun share(context: Context, title: String, url: String) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url).putExtra(Intent.EXTRA_SUBJECT, title)
@@ -421,7 +370,7 @@ fun GlassSheet(open: Boolean, onClose: () -> Unit, content: @Composable ColumnSc
 }
 
 @Composable
-fun SongMenu(model: AppModel, song: Song) {
+fun SongMenu(model: AppModel, song: Song, onRemove: (() -> Unit)? = null) {
     val songs = LocalSongs.current
     val context = LocalContext.current
     val liked = song.id in songs.likes
@@ -436,6 +385,7 @@ fun SongMenu(model: AppModel, song: Song) {
     SheetRow("Play next", Icons.PlayNext, onClick = done { model.playNext(song); model.say("Plays next") })
     SheetRow("Add to queue", Icons.Plus, onClick = done { model.addToQueue(song); model.say("Added to queue") })
     SheetRow("Add to playlist", Icons.Queue) { songs.sheet { AddToPlaylist(model, listOf(song)) } }
+    if (onRemove != null) SheetRow("Remove from this list", Icons.Close, onClick = done(onRemove))
     SheetRow("Start song radio", Icons.Radio, onClick = done { model.radio(song) })
     SheetRow(if (liked) "Remove from liked" else "Like", if (liked) Icons.Heart else Icons.HeartLine, onClick = done { model.store.toggleLike(song) })
     model.artist(song)?.let { a -> SheetRow("Go to artist", Icons.Library, onClick = done { songs.open(Page.Songs(a)) }) }
