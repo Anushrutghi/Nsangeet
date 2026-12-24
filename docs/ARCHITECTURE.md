@@ -60,7 +60,8 @@ cover grows into its page. Weak devices skip that, because it runs on the same t
 ## Android app (`android/`)
 
 Kotlin, Jetpack Compose and Media3. `PlaybackService.kt` is the player and runs without
-the screen. `Dsp.kt` and `FxProcessor.kt` hold the equalizer and effects, and
+the screen. `FxProcessor.kt` puts the sound together: `Dsp.kt` has the equalizer and limiter, `VoiceRemover.kt` karaoke,
+`Places.kt` 8D and the concert hall, `Characters.kt` lo-fi, radio and under water, and `Tempo.kt` speed and pitch.
 `Settings.kt` keeps one sound for every song plus the songs that have their own.
 `Video.kt` shows a song's video without sound, next to the audio from the service.
 `Logo.kt` draws the logo and switches the home screen icon: the manifest has one entry for each ready color.
@@ -68,7 +69,11 @@ Backups (`Store.kt`, `lib/userdata.ts`) have one format, so they move between th
 `Device.kt` asks for the screen's fastest refresh rate and spots weak phones, where glass starts off.
 
 Effects fade in over about 30 ms, on blocks of 32 sounds, so changes never click. `Levels` only measures while
-moving bars are on screen. The voice remover takes out what both ears share, except the bass; a singer who isn't in the middle stays.
+moving bars are on screen. The voice remover takes out what both ears share, except the bass and drums; a singer who isn't in the middle stays.
+
+`SwipeCover.kt` keeps the covers in one endless row. A cover never changes its place, so an animation goes on
+through any number of song changes. Objects in a static `CompositionLocal` must be remembered: a new one builds
+every screen again. `Problems.kt` keeps the last crash on the phone, to share from Settings.
 
 The release build is shrunk by R8. The YouTube library and its JavaScript engine look things up by name:
 what they need is in `app/keep.pro`. If YouTube stops working only in the release build, look there first.

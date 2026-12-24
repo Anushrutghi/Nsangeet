@@ -1,5 +1,7 @@
 package app.wubz.player
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
@@ -221,7 +223,7 @@ class ScreensTest {
         assertEquals(Sound(bass = 2f), s.sound)
         model.restore(text)
         assertEquals(3, s.sound.times)
-        // Effects leave your own equalizer alone, but take back one they brought.
+        // Effects leave your own equalizer alone.
         val mine = List(10) { 1f }
         s.sound = Sound(equalizer = mine)
         s.apply(Effect.Slowed)
@@ -229,10 +231,102 @@ class ScreensTest {
         assertEquals(Effect.Slowed, s.effect)
         s.apply(Effect.Underwater)
         s.apply(Effect.Normal)
-        assertEquals(Sound(), s.sound)
+        assertEquals(Sound(equalizer = mine), s.sound)
         s.onlyThisSong = false
         s.nowPlaying(null)
         s.sound = before
+    }
+
+    @Test
+    fun coversFollowTheFingerAndTheButtons() {
+        val s = model.settings
+        s.motion = true
+        val songs = model.catalog.songs.take(4)
+        model.showForTest(songs, 1)
+        compose.setContent { WubzApp(model, opening = false) }
+        compose.onNode(hasClickLabel("Open player")).performClick()
+        compose.waitForIdle()
+        shot("player-cover")
+        val area = compose.onNodeWithContentDescription("Swipe to change songs")
+        area.performTouchInput { down(center); repeat(6) { moveBy(androidx.compose.ui.geometry.Offset(-width / 14f, 0f)) } }
+        shot("player-swiping")
+        area.performTouchInput { up() }
+        // Nobody plays here, so nothing followed: the cover comes back by itself.
+        compose.waitForIdle()
+        assertEquals(songs[1], model.song)
+        press("Next")
+        assertEquals(1, model.heading)
+        press("Previous")
+        assertEquals(-1, model.heading)
+        // Fast changes in a row, and a jump.
+        for (i in listOf(2, 3, 0, 2)) model.showForTest(songs, i)
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText(songs[2].title).fetchSemanticsNodes().isNotEmpty())
+        shot("player-after")
+        s.motion = false
+    }
+
+    @Test
+    fun effectsHaveAStrengthAndASwitch() {
+        val s = model.settings
+        val before = s.sound
+        s.sound = Sound()
+        s.apply(Effect.Nightcore, 0.4f)
+        assertEquals(1.1f, s.speed)
+        assertEquals(Effect.Nightcore, s.effect)
+        assertEquals(s.sound, Sound.fromJson(JSONObject(s.sound.toJson().toString())))
+        // Off: the song as it was made, with everything kept.
+        s.effectsOn = false
+        assertEquals(1f, s.speed)
+        assertEquals(1f, s.pitch)
+        assertTrue(s.fx.isNeutral)
+        assertEquals(1.1f, s.sound.speed)
+        s.apply(Effect.Karaoke)
+        assertTrue(s.effectsOn)
+        // A speed of your own isn't an effect.
+        s.sound = Sound(speed = 1.5f, bass = 3f)
+        s.effectsOn = false
+        assertEquals(1.5f, s.speed)
+        assertTrue(s.fx.isNeutral)
+        s.effectsOn = true
+        // Lo-fi from before 0.6.2 was saved as an equalizer.
+        val old = Sound(0.95f, 0.95f, 3f, 0.15f, equalizer = listOf(0f, 2f, 3f, 2f, 1f, 0f, -2f, -5f, -9f, -12f)).toJson().apply { remove("tape"); remove("turn"); remove("strength") }
+        assertEquals(Effect.LoFi.sound, Sound.fromJson(old))
+        s.sound = before
+    }
+
+    @Test
+    fun equalizersAreSavedByName() {
+        val s = model.settings
+        s.ownEqs.forEach { s.removeEq(it.name) }
+        s.sound = Sound(equalizer = List(10) { 3f })
+        compose.setContent { androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) { SoundPanel(s) } }
+        compose.onNodeWithText("Save this equalizer").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Equalizer name").performTextInput("Car")
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        assertEquals(listOf(OwnEq("Car", List(10) { 3f })), s.ownEqs)
+        val backup = model.backup()
+        compose.onNodeWithText("Delete “Car”").performScrollTo().performClick()
+        assertEquals(emptyList<OwnEq>(), s.ownEqs)
+        model.restore(backup)
+        assertEquals("Car", s.ownEqs.single().name)
+        s.removeEq("Car")
+        s.sound = Sound()
+    }
+
+    @Test
+    fun longListsAreSavedInTheBackground() {
+        val store = model.store
+        val songs = model.catalog.songs
+        val many = List(2000) { i -> songs[i % songs.size].let { it.copy(id = "${it.id}-$i") } }
+        store.saveQueue(many)
+        val list = store.createPlaylist("Huge", many)
+        repeat(50) { store.setSongs(list.id, many.drop(it)) }
+        assertEquals(many, store.queue())
+        val saved = Store::class.java.getDeclaredField("prefs").apply { isAccessible = true }.get(store) as SharedPreferences
+        assertEquals(1951, JSONObject(org.json.JSONArray(saved.getString("playlists", null)!!).getJSONObject(0).toString()).getJSONArray("songs").length())
+        store.removePlaylist(list.id)
+        store.saveQueue(emptyList())
     }
 
     @Test
@@ -245,6 +339,10 @@ class ScreensTest {
         compose.onNodeWithText("Sound").performClick()
         compose.onNodeWithContentDescription("62 hertz").performScrollTo().performTouchInput { down(center); moveTo(topCenter); up() }
         compose.onNodeWithContentDescription("8 kilohertz").performScrollTo().performTouchInput { down(center); moveTo(bottomCenter); up() }
+        compose.waitForIdle()
+        assertEquals(listOf(0f, 12f, 0f, 0f, 0f, 0f, 0f, 0f, -12f, 0f), model.settings.sound.equalizer)
+        // Away from the knobs a finger scrolls the page and changes nothing.
+        compose.onNodeWithContentDescription("250 hertz").performTouchInput { down(topCenter); moveTo(center); moveTo(bottomCenter); up() }
         compose.waitForIdle()
         assertEquals(listOf(0f, 12f, 0f, 0f, 0f, 0f, 0f, 0f, -12f, 0f), model.settings.sound.equalizer)
         compose.onNodeWithText("Rock").performScrollTo().performClick()

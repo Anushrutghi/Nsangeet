@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -62,12 +64,17 @@ class Store private constructor(context: Context) {
         val s = text.trim().take(80)
         if (s.length < 2) return
         _searches.value = (listOf(s) + _searches.value.filter { !it.equals(s, ignoreCase = true) }).take(12)
-        prefs.edit { putString("searches", JSONArray(_searches.value).toString()) }
+        writeSearches()
     }
 
     fun clearSearches() {
         _searches.value = emptyList()
-        prefs.edit { remove("searches") }
+        writeSearches()
+    }
+
+    private fun writeSearches() {
+        val now = _searches.value
+        save("searches") { JSONArray(now).toString() }
     }
 
     // ---------- playlists ----------
@@ -133,8 +140,29 @@ class Store private constructor(context: Context) {
 
     private fun songsOf(wanted: List<Wanted>) = wanted.mapNotNull { it.song }.distinctBy { it.id }
 
-    private fun writePlaylists() = prefs.edit { putString("playlists", playlistsToJson(_playlists.value).toString()) }
-    private fun writeHistory() = prefs.edit { putString("history", historyToJson(_history.value).toString()) }
+    private fun writePlaylists() {
+        val now = _playlists.value
+        save("playlists") { playlistsToJson(now).toString() }
+    }
+
+    private fun writeHistory() {
+        val now = _history.value
+        save("history") { historyToJson(now).toString() }
+    }
+
+    // Long lists take a while to turn into text and to save, and an import changes them for every song it finds.
+    // On the thread that draws the app, that would freeze it.
+    private val writer = Executors.newSingleThreadExecutor { Thread(it, "store") }
+    private val waiting = ConcurrentHashMap<String, () -> String>()
+
+    /** Saves [text] soon. When it changes again before that, only the last one is saved. */
+    private fun save(key: String, text: () -> String) {
+        if (waiting.put(key, text) != null) return
+        writer.execute { waiting.remove(key)?.let { prefs.edit(commit = true) { putString(key, it()) } } }
+    }
+
+    /** Waits until all is saved. */
+    internal fun settle() { writer.submit {}.get() }
 
     // ---------- backup ----------
 
@@ -174,7 +202,7 @@ class Store private constructor(context: Context) {
         _playlists.value = _playlists.value + b.playlists.filter { it.id !in ids && it.link !in links }
         write("likes", _likes.value)
         write("recents", _recents.value)
-        prefs.edit { putString("searches", JSONArray(_searches.value).toString()) }
+        writeSearches()
         writeHistory()
         writePlaylists()
     }
@@ -217,19 +245,25 @@ class Store private constructor(context: Context) {
 
     fun saveQueue(songs: List<Song>) = write("queue", songs)
 
-    fun savePlace(index: Int, position: Long) = prefs.edit {
-        putInt("index", index)
-        putLong("position", position)
+    fun savePlace(index: Int, position: Long) = writer.execute {
+        prefs.edit(commit = true) {
+            putInt("index", index)
+            putLong("position", position)
+        }
     }
 
-    fun queue() = read("queue")
+    /** Ask for this one first: it waits for what is still being saved. */
+    fun queue(): List<Song> {
+        settle()
+        return read("queue")
+    }
     fun index() = prefs.getInt("index", 0)
     fun position() = prefs.getLong("position", 0)
 
     private fun read(key: String) =
         runCatching { Song.listFromJson(prefs.getString(key, null) ?: "[]") }.getOrDefault(emptyList())
 
-    private fun write(key: String, songs: List<Song>) = prefs.edit { putString(key, Song.listToJson(songs)) }
+    private fun write(key: String, songs: List<Song>) = save(key) { Song.listToJson(songs) }
 
     companion object {
         private fun newId() = UUID.randomUUID().toString()
@@ -259,7 +293,8 @@ class Store private constructor(context: Context) {
                     .put("songs", JSONArray(Song.listToJson(list.songs)))
                 if (list.link != null) o.put("link", list.link).put("wanted", wantedToJson(list.wanted))
                 // Found songs that the user took out of the list are still needed to know they were found.
-                val out = list.wanted.mapNotNull { it.song }.filter { s -> list.songs.none { it.id == s.id } }
+                val here = list.songs.mapTo(HashSet()) { it.id }
+                val out = list.wanted.mapNotNull { it.song }.filter { it.id !in here }
                 if (out.isNotEmpty()) o.put("removed", JSONArray(Song.listToJson(out)))
                 o
             },

@@ -19,6 +19,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.ExperimentalHazeApi
+import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -80,6 +82,7 @@ class Glass(val behind: HazeState, val level: GlassLevel)
 val LocalGlass = staticCompositionLocalOf<Glass> { error("No Glass") }
 
 /** A frosted, see-through panel. Phones older than Android 12 show it see-through without the frost. */
+@OptIn(ExperimentalHazeApi::class)
 @Composable
 fun Modifier.glass(shape: Shape = Wubz.Panel, behind: HazeState = LocalGlass.current.behind): Modifier {
     val level = LocalGlass.current.level
@@ -95,5 +98,8 @@ fun Modifier.glass(shape: Shape = Wubz.Panel, behind: HazeState = LocalGlass.cur
             noiseFactor = 0f,
             fallbackTint = HazeTint(Wubz.Surface.copy(alpha = 0.93f)),
         ),
-    )
+    ) {
+        // Blurs a third of the size: what is frosted anyway looks the same, for a fraction of the work.
+        inputScale = HazeInputScale.Fixed(0.34f)
+    }
 }

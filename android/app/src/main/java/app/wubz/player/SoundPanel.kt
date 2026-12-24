@@ -23,6 +23,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.abs
 
 private val EQ_PRESETS = listOf(
     listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f) to "Flat",
@@ -64,27 +68,70 @@ private val EQ_PRESETS = listOf(
 @Composable
 fun SoundPanel(settings: Settings, model: AppModel? = null) {
     val s = settings.sound
-    fun set(change: Sound.() -> Sound) { settings.sound = settings.sound.change() }
+    fun set(change: Sound.() -> Sound) {
+        settings.sound = settings.sound.change()
+        if (!settings.effectsOn) settings.effectsOn = true
+    }
     fun percent(v: Float) = f("%.0f%%", v * 100)
-    if (model?.song != null) Toggle(
+    Toggle(
+        "Sound effects", settings.effectsOn,
+        if (settings.effectsOn) "Turn off to hear songs as they were made" else "Off. What you chose is kept for when you turn it on",
+    ) { settings.effectsOn = it }
+    val song = model?.song
+    if (song != null) Toggle(
         "Only for this song", settings.onlyThisSong,
-        if (settings.onlyThisSong) "WUBZ remembers this sound for ${model.song!!.title}" else "These changes are for every song",
+        if (settings.onlyThisSong) "WUBZ remembers this sound for ${song.title}" else "These changes are for every song",
     ) { settings.onlyThisSong = it }
-    Choice("Effect", Effect.entries.map { it to it.label }, settings.effect) { it?.let(settings::apply) }
-    Choice("Equalizer", EQ_PRESETS, s.equalizer) { set { copy(equalizer = it) } }
-    EqualizerGraph(settings)
+    Choice("Effect", Effect.entries.map { it to it.label }, settings.effect) { it?.let { e -> settings.apply(e) } }
+    val effect = settings.effect
+    if (effect != null && effect != Effect.Normal) {
+        Amount("Strength", s.strength, 0.2f..1f, percent(s.strength)) { v -> v.step(0.05f).let { if (it != s.strength) settings.apply(effect, it) } }
+    }
+    val mono by Extras.mono.collectAsStateWithLifecycle()
+    if (mono && s.voice > 0f && settings.effectsOn) Hint("This song is the same in both ears, so the voice can’t be told apart. Try another upload of it.")
+    Choice("Equalizer", EQ_PRESETS + settings.ownEqs.map { it.bands to it.name }, s.equalizer) { set { copy(equalizer = it) } }
+    EqualizerGraph(settings) { bands -> set { copy(equalizer = bands) } }
+    OwnEqualizers(settings)
     Row(Modifier.padding(16.dp, 8.dp), Arrangement.spacedBy(8.dp)) {
         HoldToCompare(settings)
-        Pill("Reset") { set { Sound(times = times) } }
+        Pill("Reset") { set { Sound(times = times, turn = turn) } }
     }
     Amount("Bass", s.bass, 0f..12f, f("+%.0f dB", s.bass)) { v -> set { copy(bass = v.step(1f)) } }
     Amount("Remove the voice", s.voice, 0f..1f, percent(s.voice)) { v -> set { copy(voice = v.step(0.05f)) } }
     Amount("Wide", s.wide, 0f..1f, percent(s.wide)) { v -> set { copy(wide = v.step(0.05f)) } }
     Amount("Reverb", s.reverb, 0f..1f, percent(s.reverb)) { v -> set { copy(reverb = v.step(0.05f)) } }
     Amount("Around your head", s.spin, 0f..1f, percent(s.spin)) { v -> set { copy(spin = v.step(0.05f)) } }
+    if (s.spin > 0f) Amount("One round takes", s.turn, 4f..20f, f("%.0f s", s.turn)) { v -> set { copy(turn = v.step(1f)) } }
+    Amount("Old cassette", s.tape, 0f..1f, percent(s.tape)) { v -> set { copy(tape = v.step(0.05f)) } }
+    Amount("Small radio", s.radio, 0f..1f, percent(s.radio)) { v -> set { copy(radio = v.step(0.05f)) } }
+    Amount("Under water", s.water, 0f..1f, percent(s.water)) { v -> set { copy(water = v.step(0.05f)) } }
     Amount("Speed", s.speed, 0.5f..2f, f("%.2f×", s.speed)) { v -> set { copy(speed = v.step(0.05f)) } }
     Amount("Pitch", s.pitch, 0.5f..1.5f, f("%.2f×", s.pitch)) { v -> set { copy(pitch = v.step(0.05f)) } }
     if (model != null) PlayMore(settings, model)
+}
+
+/** Saves the equalizer under a name, or deletes one that was saved. */
+@Composable
+private fun OwnEqualizers(settings: Settings) {
+    val now = settings.sound.equalizer
+    var naming by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    val saved = settings.ownEqs.find { it.bands == now }
+    fun save() {
+        settings.saveEq(name)
+        naming = false
+        name = ""
+    }
+    if (naming) {
+        Field(name, { name = it.take(24) }, "Name, like My headphones", Modifier.padding(16.dp, 8.dp), label = "Equalizer name", onDone = ::save)
+    }
+    Row(Modifier.padding(16.dp, 4.dp), Arrangement.spacedBy(8.dp)) {
+        if (naming) {
+            Pill("Save", selected = true, onClick = ::save)
+            Pill("Cancel") { naming = false }
+        } else if (saved != null) Pill("Delete “${saved.name}”") { settings.removeEq(saved.name) }
+        else if (EQ_PRESETS.none { it.first == now }) Pill("Save this equalizer") { naming = true }
+    }
 }
 
 /** Play the song a few times, or one part of it over and over. */
@@ -134,7 +181,7 @@ private const val MOST = 12f
 
 /** The equalizer as one line to pull into shape, with the music moving behind it. */
 @Composable
-private fun EqualizerGraph(settings: Settings) {
+private fun EqualizerGraph(settings: Settings, onChange: (List<Float>) -> Unit) {
     val levels = rememberLevels()
     val eq = settings.sound.equalizer
     val shown = eq.map { animateFloatAsState(it, spring(0.7f, Spring.StiffnessMedium), label = "band") }
@@ -182,19 +229,26 @@ private fun EqualizerGraph(settings: Settings) {
             Row(Modifier.fillMaxSize()) {
                 Fx.BANDS.forEachIndexed { i, hz ->
                     fun set(db: Float) {
-                        val now = settings.sound
-                        settings.sound = now.copy(equalizer = now.equalizer.mapIndexed { j, old -> if (j == i) db.coerceIn(-MOST, MOST).step(1f) else old })
+                        val now = settings.sound.equalizer
+                        val to = db.coerceIn(-MOST, MOST).step(1f)
+                        if (to != now[i]) onChange(now.mapIndexed { j, old -> if (j == i) to else old })
                     }
                     Box(
                         Modifier.weight(1f).fillMaxHeight()
                             .pointerInput(i) {
                                 val edge = 12.dp.toPx()
-                                fun at(y: Float) = set((0.5f - (y - edge) / (size.height - edge * 2)) * MOST * 2)
                                 awaitEachGesture {
                                     val down = awaitFirstDown()
+                                    val room = size.height - edge * 2
+                                    val start = settings.sound.equalizer[i]
+                                    val knob = edge + room * (0.5f - start / (MOST * 2))
+                                    // A finger that isn't on a knob wants to scroll the page.
+                                    if (abs(down.position.y - knob) > 24.dp.toPx()) return@awaitEachGesture
                                     down.consume()
-                                    at(down.position.y)
-                                    drag(down.id) { it.consume(); at(it.position.y) }
+                                    drag(down.id) {
+                                        it.consume()
+                                        set(start + (down.position.y - it.position.y) / room * MOST * 2)
+                                    }
                                 }
                             }
                             .semantics {

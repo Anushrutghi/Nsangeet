@@ -82,10 +82,15 @@ class SongActions(
     val open: (Page) -> Unit,
     /** Shows a sheet from the bottom of the screen; null closes it. */
     val sheet: (Sheet?) -> Unit,
-    val currentId: String?,
-    val likes: Set<String>,
-    val compact: Boolean,
-)
+    private val current: () -> String?,
+    private val liked: () -> Set<String>,
+    private val tight: () -> Boolean,
+) {
+    // Read where they are shown, so that a new song only changes the rows it is about, and not every screen.
+    val currentId get() = current()
+    val likes get() = liked()
+    val compact get() = tight()
+}
 
 /** Lets a picture grow from one screen into the next. */
 @OptIn(ExperimentalSharedTransitionApi::class)

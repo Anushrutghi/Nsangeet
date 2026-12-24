@@ -29,6 +29,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -150,6 +151,8 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
         }
         fun visit(url: String) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
         About("Source code", "WUBZ on GitHub", "Open") { visit("https://github.com/Anushrutghi/Nsangeet") }
+        val problem by produceState<String?>(null) { value = withContext(Dispatchers.IO) { runCatching { Problems.last(context) }.getOrNull() } }
+        problem?.let { text -> About("WUBZ closed by itself", "The last time is written down on this phone. Nothing is sent unless you share it.", "Share") { share(context, "WUBZ problem", text) } }
         About("Your data", "WUBZ has no accounts and no tracking of its own. Songs come from YouTube, and lyrics from LRCLIB.", "Website") { visit(SITE) }
         Box(Modifier.padding(bottom = LocalBottomSpace.current))
     }

@@ -49,4 +49,44 @@ class SortTest {
         assertNull(followed(list("abxd"), list("abcd"), list("bacd"), a))
         assertNull(followed(list("badc"), list("abcd"), list("bacd"), a))
     }
+
+    private fun song(id: String) = Song(id, id, "a", "en", listOf(id))
+
+    @Test
+    fun coversStayInTheirPlace() {
+        val (a, b, c, d) = listOf("a", "b", "c", "d").map(::song)
+        val row = CoverRow(a)
+        row.show(a, null, b, 1)
+        assertEquals(listOf(0, 1), row.places)
+        row.show(b, a, c, 1)
+        assertEquals("the next song was already there", 1, row.center)
+        assertEquals(listOf("a", "b", "c"), row.places.map { row.at(it)!!.id })
+        row.show(a, null, b, -1)
+        assertEquals(0, row.center)
+        // A song from elsewhere comes in from the side the user went to.
+        row.show(d, c, null, 1)
+        assertEquals(1, row.center)
+        assertEquals("d", row.at(1)!!.id)
+        // Two songs that repeat are each other's neighbours at both sides.
+        val two = CoverRow(a)
+        two.show(a, b, b, 1)
+        two.show(b, a, a, -1)
+        assertEquals(-1, two.center)
+        two.show(a, b, b, 1)
+        assertEquals(0, two.center)
+        // Nothing piles up however many songs go by.
+        repeat(200) { two.show(song("s$it"), song("x"), song("y"), 1) }
+        assertTrue(two.places.size <= 5)
+    }
+
+    @Test
+    fun swipesGoWhereTheFingerMeant() {
+        assertEquals("a quick flick", 1, swipeWay(0.05f, 3f, true, true))
+        assertEquals("slow but far", 1, swipeWay(0.4f, 0f, true, true))
+        assertEquals("too little", 0, swipeWay(0.1f, 0.2f, true, true))
+        assertEquals("changed their mind", 0, swipeWay(0.4f, -3f, true, true))
+        assertEquals(-1, swipeWay(-0.3f, 0f, true, true))
+        assertEquals("the end of the list", 0, swipeWay(0.5f, 3f, true, false))
+        assertEquals("the start", 0, swipeWay(-0.5f, -3f, false, true))
+    }
 }
