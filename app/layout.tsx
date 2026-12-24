@@ -13,6 +13,7 @@ const mukta = Mukta({
   variable: "--font-mukta",
   weight: ["400", "700"],
   subsets: ["devanagari"],
+  preload: false, // most pages have no such letters; the browser gets it when one shows up
 });
 
 export const metadata: Metadata = {

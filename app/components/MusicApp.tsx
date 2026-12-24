@@ -1,30 +1,35 @@
 "use client";
 
 import { Activity, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import { flushSync } from "react-dom";
 import { ARTIST_BY_NAME, primaryArtist, thumb, type Track } from "../lib/catalog";
 import { getEngine, useEngine } from "../lib/engine";
 import { isFile, loadFiles, useFiles } from "../lib/files";
 import { resumeImports } from "../lib/importer";
+import { fetchLyrics } from "../lib/lyrics";
 import { fromYouTube } from "../lib/outside";
 import { landed, morph, watchPresses } from "../lib/morph";
 import { go, usePath } from "../lib/nav";
 import { radio } from "../lib/similar";
 import { applyLook, pushRecent, setSettings, toggleLike, userStore } from "../lib/userdata";
-import AndroidScreen from "./AndroidScreen";
+import { DeckSeek, Transport, Volume } from "./controls";
 import { ClockIcon, DiscoverIcon, HeartIcon, HomeIcon, ImportIcon, LibraryNavIcon, QueueIcon, RemixIcon, SearchNavIcon, SettingsIcon, VideoIcon } from "./icons";
-import FilesScreen from "./FilesScreen";
-import ImportScreen from "./ImportScreen";
-import { fetchLyrics } from "./Lyrics";
 import Logo from "./Logo";
 import Opening from "./Opening";
-import PlayerSheet, { DeckSeek, Transport, Volume } from "./PlayerSheet";
 import QueueView from "./QueueView";
-import RemixScreen from "./RemixScreen";
 import { ArtistScreen, Discover, HistoryScreen, Home, LibraryScreen, LikedScreen, PlaylistScreen } from "./screens";
-import SearchScreen from "./SearchScreen";
-import SettingsScreen from "./SettingsScreen";
 import { ActionsCtx, Art, LikesCtx, NowCtx, Toasts, toast, type Actions } from "./ui";
+
+// Not needed to show the first screen, so they come right after it.
+const PlayerSheet = dynamic(() => import("./PlayerSheet"));
+const RemixScreen = dynamic(() => import("./RemixScreen"));
+const SearchScreen = dynamic(() => import("./SearchScreen"));
+// Opened now and then: loaded when they are.
+const AndroidScreen = dynamic(() => import("./AndroidScreen"));
+const FilesScreen = dynamic(() => import("./FilesScreen"));
+const ImportScreen = dynamic(() => import("./ImportScreen"));
+const SettingsScreen = dynamic(() => import("./SettingsScreen"));
 
 /** `phone`: in the bottom bar. The rest is on Home and in Library there. */
 const NAV: { to: string; label: string; phone?: boolean; icon: (on: boolean) => React.ReactNode }[] = [
@@ -63,16 +68,36 @@ function useVideoSpot(on: boolean, host: React.RefObject<HTMLElement | null>) {
     const el = host.current;
     if (!spot || !el) return;
     let frame = 0;
-    // Follows the player while it slides open and when the window changes.
+    let still = 0;
+    let last = "";
+    // Follows the player while it slides open or is pulled, and rests once nothing moves.
     const follow = () => {
       const r = spot.getBoundingClientRect();
-      Object.assign(el.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
-      frame = requestAnimationFrame(follow);
+      const at = `${r.left},${r.top},${r.width},${r.height}`;
+      if (at !== last) {
+        last = at;
+        still = 0;
+        Object.assign(el.style, { left: "0", top: "0", width: `${r.width}px`, height: `${r.height}px`, transform: `translate(${r.left}px, ${r.top}px)` });
+      }
+      frame = ++still < 30 ? requestAnimationFrame(follow) : 0;
     };
+    const wake = () => {
+      still = 0;
+      if (!frame) frame = requestAnimationFrame(follow);
+    };
+    const MOVES = ["pointerdown", "pointermove", "click", "keydown", "scroll", "transitionrun", "transitionend"];
+    const quiet = { capture: true, passive: true };
+    MOVES.forEach((m) => document.addEventListener(m, wake, quiet));
+    window.addEventListener("resize", wake);
+    const sizes = new ResizeObserver(wake);
+    sizes.observe(spot);
     follow();
     el.classList.add("on");
     return () => {
       cancelAnimationFrame(frame);
+      sizes.disconnect();
+      window.removeEventListener("resize", wake);
+      MOVES.forEach((m) => document.removeEventListener(m, wake, quiet));
       el.classList.remove("on");
       el.removeAttribute("style");
     };

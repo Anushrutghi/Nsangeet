@@ -1,6 +1,9 @@
 // One picture turns into the next: a cover grows into its page, and the small
 // player into the big one. Uses the browser's own view transitions around this
-// app's own router; browsers without them keep the plain slide.
+// app's own router. Browsers without them keep the plain slide, and so do weak devices:
+// the slide needs no work from the processor while it runs.
+
+import { isWeak } from "./device";
 
 export type Morph = "page" | "player";
 
@@ -27,6 +30,7 @@ const allowed = () =>
   typeof document.startViewTransition === "function" &&
   document.visibilityState === "visible" &&
   document.documentElement.dataset.motion !== "false" &&
+  !isWeak() &&
   !matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const name = (el: Element | null | undefined, value: string) => (el as HTMLElement | null)?.style.setProperty("view-transition-name", value);

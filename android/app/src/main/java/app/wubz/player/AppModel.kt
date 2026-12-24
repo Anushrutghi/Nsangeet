@@ -40,7 +40,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val settings = Settings.get(app)
     val catalog = Catalog(asset("catalog.json"), asset("playlists.json"))
     val remixes = Song.listFromJson(asset("remixes.json"))
-    val lyrics = LyricsClient(YouTube.client)
+    var lyrics = LyricsClient(YouTube.client)
+        internal set // by tests
     private val spotify = Spotify(YouTube.client, YouTube)
 
     /** Settings asks to see the opening again. */
@@ -112,7 +113,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Seconds into what is playing: the song, or the part of it that Remix picked. */
-    fun position() = (player?.currentPosition ?: 0) / 1000.0
+    fun position() = (Extras.position() ?: player?.currentPosition ?: 0) / 1000.0
 
     /** Where the playing part starts in the song. */
     fun partStart() = player?.currentMediaItem?.startsAt ?: 0.0
@@ -287,11 +288,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Everything of the user's in one file; the website reads it too. */
-    fun backup() = JSONObject(store.backup()).put("sounds", Settings.soundsToJson(settings.songSounds)).toString()
+    fun backup() = JSONObject(store.backup()).put("sounds", Settings.soundsToJson(settings.songSounds))
+        .put("nudges", JSONObject(settings.nudges)).toString()
 
     fun restore(text: String) {
         store.restore(text, catalog.songs)
         JSONObject(text).optJSONObject("sounds")?.let { settings.addSongSounds(Settings.soundsFromJson(it)) }
+        JSONObject(text).optJSONObject("nudges")?.let { settings.addNudges(Settings.nudgesFromJson(it)) }
     }
 
     fun artist(song: Song) = catalog.artists.find { it.name == song.mainArtist }

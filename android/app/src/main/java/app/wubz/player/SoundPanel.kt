@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -134,7 +135,7 @@ private const val MOST = 12f
 /** The equalizer as one line to pull into shape, with the music moving behind it. */
 @Composable
 private fun EqualizerGraph(settings: Settings) {
-    val levels = Extras.levels.collectAsStateWithLifecycle()
+    val levels = rememberLevels()
     val eq = settings.sound.equalizer
     val shown = eq.map { animateFloatAsState(it, spring(0.7f, Spring.StiffnessMedium), label = "band") }
     val line = Wubz.Highlight
@@ -142,15 +143,20 @@ private fun EqualizerGraph(settings: Settings) {
     val knob = if (Wubz.palette.dark) Color.White else Wubz.Highlight
     Column(Modifier.padding(horizontal = 10.dp)) {
         Box(Modifier.fillMaxWidth().height(180.dp)) {
-            Canvas(Modifier.fillMaxSize()) {
+            // The music moves all the time and the curve hardly ever, so each has its own layer.
+            Canvas(Modifier.fillMaxSize().graphicsLayer()) {
                 val edge = 12.dp.toPx()
                 val room = size.height - edge * 2
-                fun y(db: Float) = edge + room * (0.5f - db / (MOST * 2))
                 val wide = size.width / levels.value.size
                 levels.value.forEachIndexed { i, v ->
                     val h = v * room
                     drawRoundRect(line, Offset(i * wide + 4.dp.toPx(), size.height - edge - h), Size(wide - 8.dp.toPx(), h), CornerRadius(6.dp.toPx()), alpha = 0.12f)
                 }
+            }
+            Canvas(Modifier.fillMaxSize().graphicsLayer()) {
+                val edge = 12.dp.toPx()
+                val room = size.height - edge * 2
+                fun y(db: Float) = edge + room * (0.5f - db / (MOST * 2))
                 for (db in listOf(-MOST, 0f, MOST)) drawLine(faint, Offset(0f, y(db)), Offset(size.width, y(db)), 1.dp.toPx())
                 val step = size.width / shown.size
                 val dots = shown.mapIndexed { i, v -> Offset(step * (i + 0.5f), y(v.value)) }

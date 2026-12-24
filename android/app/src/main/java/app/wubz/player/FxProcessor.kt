@@ -9,12 +9,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** Runs the player's sound through [SoundShaper] and reports [Levels] for the moving bars. */
+/** Runs the player's sound through [SoundShaper] and reports [Levels] for the moving bars, while they are [watched]. */
 @OptIn(UnstableApi::class)
-class FxProcessor(private val levels: ((FloatArray) -> Unit)?) : BaseAudioProcessor() {
+class FxProcessor(private val watched: () -> Boolean = { false }, private val levels: ((FloatArray) -> Unit)?) : BaseAudioProcessor() {
     @Volatile
     var fx = Fx()
 
@@ -39,9 +40,11 @@ class FxProcessor(private val levels: ((FloatArray) -> Unit)?) : BaseAudioProces
         if (size == 0) return
         if (pcm.size < size) pcm = ShortArray(size)
         val out = replaceOutputBuffer(size * 2)
+        val meter = meter.takeIf { watched() }
+        shaper?.set(fx)
         inputBuffer.order(ByteOrder.nativeOrder()).asShortBuffer().get(pcm, 0, size)
         inputBuffer.position(inputBuffer.limit())
-        shaper?.run { set(fx); run(pcm, size) }
+        shaper?.run(pcm, size)
         meter?.read(pcm, size)
         out.asShortBuffer().put(pcm, 0, size)
         out.position(0)
@@ -57,5 +60,12 @@ class FxProcessor(private val levels: ((FloatArray) -> Unit)?) : BaseAudioProces
 @OptIn(UnstableApi::class)
 class FxRenderers(context: Context, private val fx: FxProcessor) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink =
-        DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(fx)).build()
+        DefaultAudioSink.Builder(context)
+            .setAudioProcessors(arrayOf(fx))
+            // Sound that waits here has its effects already, so less of it means that a change is heard
+            // sooner. The usual is 250 to 750 ms; much less than this could stutter on a slow phone.
+            .setAudioTrackBufferSizeProvider(
+                DefaultAudioTrackBufferSizeProvider.Builder().setMinPcmBufferDurationUs(200_000).setMaxPcmBufferDurationUs(400_000).build(),
+            )
+            .build()
 }

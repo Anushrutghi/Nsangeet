@@ -38,12 +38,15 @@ class Crossfader(
     private var waiting = 0L
     private var heard = false
 
+    /** About to blend, or blending: call [tick] often. */
+    val busy get() = step != Step.Idle
+
     private var moving = false
 
     /** True once after this moved the main player to the next song itself. */
     fun blendMoved() = moving.also { moving = false }
 
-    /** Call about 20 times a second while playing. */
+    /** Call a few times a second while playing, and about 20 times while [busy]. */
     fun tick(now: Long) {
         when (step) {
             Step.Idle -> prepareIfNear()

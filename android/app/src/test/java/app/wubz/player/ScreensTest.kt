@@ -3,6 +3,7 @@ package app.wubz.player
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Binder
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
@@ -28,6 +30,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -133,6 +139,37 @@ class ScreensTest {
         compose.onNodeWithText("1.25×").assertExists()
         shot("$name-player-sleep")
         model.store.removePlaylist(mine.id)
+    }
+
+    @Test
+    fun lyricsAreMovedByHandForEachSong() {
+        val server = MockWebServer().apply { start() }
+        repeat(2) { server.enqueue(MockResponse().setBody("""{"syncedLyrics":"[00:00.05]First line\n[00:09.00]Second line","plainLyrics":null,"recordDuration":200}""")) }
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        model.lyrics = LyricsClient(OkHttpClient(), server.url("/").toString().trimEnd('/'))
+        val song = model.catalog.songs.first { it.sync == "exact" }
+        model.showForTest(listOf(song, model.catalog.songs.last()), 0)
+        compose.setContent { WubzApp(model, opening = false) }
+        compose.onNode(hasClickLabel("Open player")).performClick()
+        compose.onNodeWithText("Lyrics").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("First line").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("0.0 s").assertExists()
+        repeat(3) { press("Lyrics later") }
+        press("Lyrics earlier")
+        compose.onNodeWithText("+0.2 s").assertExists()
+        assertEquals(mapOf(song.id to 0.2), model.settings.nudges)
+        shot("lyrics")
+        // It survives a restart, and travels in a backup.
+        val saved = Settings::class.java.getDeclaredField("prefs").apply { isAccessible = true }.get(model.settings) as SharedPreferences
+        assertEquals(mapOf(song.id to 0.2), Settings.nudgesFromJson(JSONObject(saved.getString("nudges", null)!!)))
+        val backup = model.backup()
+        repeat(2) { press("Lyrics earlier") }
+        compose.onNodeWithText("0.0 s").assertExists()
+        assertEquals(emptyMap<String, Double>(), model.settings.nudges)
+        model.restore(backup)
+        assertEquals(mapOf(song.id to 0.2), model.settings.nudges)
+        model.settings.nudge(song.id, 0.0)
+        server.shutdown()
     }
 
     private fun hasClickLabel(label: String) = SemanticsMatcher("click label $label") {

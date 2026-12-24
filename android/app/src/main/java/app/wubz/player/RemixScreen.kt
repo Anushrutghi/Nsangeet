@@ -1,7 +1,6 @@
 package app.wubz.player
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,15 +19,29 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.exp
+import kotlinx.coroutines.flow.collectLatest
 
 /** Non-stop hooks: each song starts at its chorus and blends into the next. */
 @Composable
@@ -91,7 +103,6 @@ private fun Start(model: AppModel) {
 
 @Composable
 private fun OnAir(model: AppModel, party: Party, song: Song) {
-    val left = (model.duration() - rememberPosition(model)) / model.settings.speed
     Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = LocalBottomSpace.current)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -100,12 +111,7 @@ private fun OnAir(model: AppModel, party: Party, song: Song) {
                 OneLine(song.artist, Wubz.Dim, 15)
             }
             val next = model.queue.getOrNull(model.index + 1)
-            if (next != null) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${ceil(left.coerceAtLeast(0.0)).toInt()}", color = Wubz.Text, fontSize = if (left < 10) 34.sp else 24.sp, fontWeight = FontWeight.Black)
-                    OneLine("to the drop", Wubz.Dim, 12)
-                }
-            }
+            if (next != null) Drop(model)
         }
         Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { LyricsPane(model, song, 30) }
         Bars()
@@ -117,14 +123,55 @@ private fun OnAir(model: AppModel, party: Party, song: Song) {
     }
 }
 
+/** Counts down to the next song. */
+@Composable
+private fun Drop(model: AppModel) {
+    val left = (model.duration() - rememberPosition(model)) / model.settings.speed
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("${ceil(left.coerceAtLeast(0.0)).toInt()}", color = Wubz.Text, fontSize = if (left < 10) 34.sp else 24.sp, fontWeight = FontWeight.Black)
+        OneLine("to the drop", Wubz.Dim, 12)
+    }
+}
+
 /** The logo's bars, moving with the music. */
 @Composable
 private fun Bars() {
-    val levels by Extras.levels.collectAsStateWithLifecycle()
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(bottom = 12.dp), Arrangement.spacedBy(6.dp), Alignment.Bottom) {
-        for (level in levels) {
-            val h by animateFloatAsState(level, tween(70), label = "bar")
-            Box(Modifier.weight(1f).fillMaxHeight(h.coerceIn(0.06f, 1f)).background(Wubz.Highlight, RoundedCornerShape(4.dp)))
+    val levels = rememberLevels()
+    val ink = Wubz.Highlight
+    Canvas(Modifier.fillMaxWidth().height(56.dp).padding(bottom = 12.dp)) {
+        val shown = levels.value
+        val gap = 6.dp.toPx()
+        val wide = (size.width - gap * (shown.size - 1)) / shown.size
+        shown.forEachIndexed { i, level ->
+            val h = size.height * level.coerceIn(0.06f, 1f)
+            drawRoundRect(ink, Offset(i * (wide + gap), size.height - h), Size(wide, h), CornerRadius(4.dp.toPx()))
         }
     }
+}
+
+/** The loudness of each band, gliding with every picture the screen shows. Read it while drawing, so only the drawing repeats. */
+@Composable
+fun rememberLevels(): State<FloatArray> {
+    val shown = remember { mutableStateOf(FloatArray(Levels.BARS)) }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner) {
+        // Stops when the app is out of sight, and then the sound engine stops measuring too.
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var before = 0L
+            Extras.levels.collectLatest { goal ->
+                do {
+                    val far = withFrameNanos { time ->
+                        // The first picture after a rest counts as one of 60 a second.
+                        val passed = (time - before).let { if (it in 0..50_000_000) it else 16_000_000 }
+                        val part = 1 - exp(-passed / 35e6f)
+                        before = time
+                        val now = shown.value
+                        shown.value = FloatArray(goal.size) { now[it] + (goal[it] - now[it]) * part }
+                        goal.indices.maxOf { abs(goal[it] - shown.value[it]) }
+                    }
+                } while (far > 0.004f)
+            }
+        }
+    }
+    return shown
 }

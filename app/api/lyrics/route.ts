@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Answers, caller, limiter, lyricsKey } from "../../lib/limit";
 
 export const dynamic = "force-dynamic";
 
@@ -50,21 +51,13 @@ const LRCLIB_IDS: Record<string, number> = {
   "thetribalrain|laijaumalai": 23348739,
 };
 
-// Simple in-memory cache (per server process) so repeat plays are
-// instant and never touch LRCLIB again.
-const cache = new Map<string, { data: Record<string, unknown>; expires: number }>();
-const CACHE_TTL = 24 * 60 * 60 * 1000; // 24h
+// Answers are kept for a day (per server process), so repeat plays are
+// instant and don't touch LRCLIB again.
+const answers = new Answers<Record<string, unknown>>(2000, 24 * 60 * 60 * 1000);
+const tooMany = limiter(120);
 
-function cached(key: string) {
-  const hit = cache.get(key);
-  if (hit && hit.expires > Date.now()) return hit.data;
-  if (hit) cache.delete(key);
-  return null;
-}
-
-function remember(key: string, data: Record<string, unknown>) {
-  cache.set(key, { data, expires: Date.now() + CACHE_TTL });
-}
+/** All the time one request may take. A song waits for its words, but not forever. */
+const PATIENCE = 12_000;
 
 // Some tracks aren't in LRCLIB's database (or only under a misspelled
 // title). Keep a small curated fallback so every song on the radio shows
@@ -319,11 +312,13 @@ function matchScore(
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function searchLrcLib(query: string): Promise<LrcLibItem[]> {
+async function searchLrcLib(query: string, until: number): Promise<LrcLibItem[]> {
   // LRCLIB rate-limits aggressively (about 1 req/s per IP); retry 429s
   // with a growing backoff and pace queries to stay under the limit.
   for (let attempt = 0; attempt < 5; attempt++) {
     if (attempt > 0) await sleep(700 * attempt + 300);
+    const left = until - Date.now();
+    if (left < 200) break;
     const res = await fetch(
       `https://lrclib.net/api/search?q=${encodeURIComponent(query)}`,
       {
@@ -331,19 +326,20 @@ async function searchLrcLib(query: string): Promise<LrcLibItem[]> {
           "User-Agent": "WUBZ/1.0 (+https://nsangeet.vercel.app)",
         },
         cache: "no-store",
+        signal: AbortSignal.timeout(Math.min(6000, left)),
       }
     );
     if (res.status === 429) continue;
     if (!res.ok) throw new Error(`lyrics service error ${res.status}`);
     return (await res.json()) as LrcLibItem[];
   }
-  return [];
+  throw new Error("lyrics service busy");
 }
 
 export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;
-  const artist = searchParams.get("artist")?.trim() ?? "";
-  const track = searchParams.get("track")?.trim() ?? "";
+  const artist = searchParams.get("artist")?.trim().slice(0, 200) ?? "";
+  const track = searchParams.get("track")?.trim().slice(0, 200) ?? "";
   // Optional: the actual duration of the YouTube video being played. Lets
   // us pick the LRCLIB version (studio/live/edit) that matches the video
   // so the highlight lands on the right words.
@@ -351,7 +347,7 @@ export async function GET(request: NextRequest) {
     const raw = searchParams.get("duration")?.trim();
     if (!raw) return null;
     const n = Number(raw);
-    return Number.isFinite(n) && n > 0 ? n : null;
+    return Number.isFinite(n) && n > 0 && n < 86_400 ? n : null;
   })();
 
   if (!artist || !track) {
@@ -365,8 +361,15 @@ export async function GET(request: NextRequest) {
   const trackNorm = normalize(track);
   const key = `${artistNorm}|${trackNorm}`;
 
-  // Fast path 1: already resolved this track recently.
-  const fromCache = cached(key);
+  // The catalog ships a pre-resolved LRCLIB id for most tracks; it wins
+  // over the legacy table and makes every lookup a single request.
+  const idParam = Number(searchParams.get("id") ?? "");
+  const knownId =
+    Number.isSafeInteger(idParam) && idParam > 0 ? idParam : (LRCLIB_IDS[key] ?? null);
+
+  // Fast path 1: already resolved this very version recently.
+  const kept = lyricsKey(artistNorm, trackNorm, knownId, targetDuration);
+  const fromCache = answers.get(kept);
   // Browsers/CDN may keep lyrics for a day — they never change.
   const cacheHeaders = {
     "Cache-Control": "public, max-age=86400, s-maxage=604800",
@@ -374,17 +377,18 @@ export async function GET(request: NextRequest) {
   if (fromCache) {
     return NextResponse.json(fromCache, { headers: cacheHeaders });
   }
+  if (tooMany(caller(request))) {
+    return NextResponse.json({ error: "slow-down" }, { status: 429, headers: { "Retry-After": "60", "Cache-Control": "no-store" } });
+  }
+  const until = Date.now() + PATIENCE;
+  // LRCLIB didn't answer, which is not the same as having no lyrics.
+  let unreachable = false;
 
   // Fast path 2: known LRCLIB ID — one deterministic request. If the
   // known record only has plain lyrics, keep it as a fallback and still
   // run the search below in case a synced version exists under another
   // record (e.g. Timiley, Hataarindai, Timi Bhayea Kafi).
   let knownFallback: Record<string, unknown> | null = null;
-  // The catalog ships a pre-resolved LRCLIB id for most tracks; it wins
-  // over the legacy table and makes every lookup a single request.
-  const idParam = Number(searchParams.get("id") ?? "");
-  const knownId =
-    Number.isInteger(idParam) && idParam > 0 ? idParam : LRCLIB_IDS[key];
   if (knownId) {
     try {
       const res = await fetch(`https://lrclib.net/api/get/${knownId}`, {
@@ -392,7 +396,9 @@ export async function GET(request: NextRequest) {
           "User-Agent": "WUBZ/1.0 (+https://nsangeet.vercel.app)",
         },
         cache: "no-store",
+        signal: AbortSignal.timeout(6000),
       });
+      if (!res.ok && res.status !== 404) unreachable = true;
       if (res.ok) {
         const item = (await res.json()) as LrcLibItem;
         if (item.plainLyrics || item.syncedLyrics) {
@@ -404,14 +410,14 @@ export async function GET(request: NextRequest) {
             recordDuration: item.duration ?? null,
           };
           if (item.syncedLyrics) {
-            remember(key, data);
+            answers.set(kept, data);
             return NextResponse.json(data, { headers: cacheHeaders });
           }
           knownFallback = data;
         }
       }
     } catch {
-      // fall through to search
+      unreachable = true; // fall through to search
     }
   }
 
@@ -422,7 +428,7 @@ export async function GET(request: NextRequest) {
       .split(/\s+/)
       .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
       .join(" ");
-  const alias = TRACK_ALIASES[trackNorm];
+  const alias = Object.hasOwn(TRACK_ALIASES, trackNorm) ? TRACK_ALIASES[trackNorm] : null;
   const aliasTitle = alias ? titleCase(alias) : null;
   const trackTitle = titleCase(track);
   const queries = [
@@ -437,8 +443,9 @@ export async function GET(request: NextRequest) {
   for (const q of queries) {
     let results: LrcLibItem[];
     try {
-      results = await searchLrcLib(q);
+      results = await searchLrcLib(q, until);
     } catch {
+      unreachable = true;
       continue;
     }
     await sleep(150);
@@ -464,8 +471,12 @@ export async function GET(request: NextRequest) {
   if (!best || best.score < 6) {
     // A known plain-only record beats nothing — use it before the curated
     // fallback text.
+    if (knownFallback && unreachable) {
+      // Timed words may exist: ask again next time.
+      return NextResponse.json(knownFallback, { headers: { "Cache-Control": "no-store" } });
+    }
     if (knownFallback) {
-      remember(key, knownFallback);
+      answers.set(kept, knownFallback);
       return NextResponse.json(knownFallback, { headers: cacheHeaders });
     }
     // Curated fallback for songs LRCLIB doesn't have at all. The app's
@@ -487,8 +498,11 @@ export async function GET(request: NextRequest) {
         plainLyrics: fallback,
         recordDuration: null,
       };
-      remember(key, data);
+      answers.set(kept, data);
       return NextResponse.json(data, { headers: cacheHeaders });
+    }
+    if (unreachable) {
+      return NextResponse.json({ error: "unreachable" }, { status: 503, headers: { "Retry-After": "20", "Cache-Control": "no-store" } });
     }
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
@@ -500,6 +514,6 @@ export async function GET(request: NextRequest) {
     plainLyrics: best.item.plainLyrics,
     recordDuration: best.item.duration ?? null,
   };
-  remember(key, data);
+  answers.set(kept, data);
   return NextResponse.json(data, { headers: cacheHeaders });
 }

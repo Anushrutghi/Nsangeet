@@ -43,6 +43,8 @@ async function get(url, json = false) {
       await new Promise((res) => setTimeout(res, 700 * (i + 1)));
     }
   }
+  // A lyrics server that can't be reached is not a song without lyrics: leave that song as it is.
+  if (json) throw new Error(`no answer from ${new URL(url).host}`);
   return null;
 }
 

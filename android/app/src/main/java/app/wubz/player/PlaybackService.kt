@@ -6,6 +6,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Process
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -100,6 +101,9 @@ object Extras {
 
     internal var service: PlaybackService? = null
 
+    /** Milliseconds into what is playing, from the player itself: exact to the sound that is heard. */
+    fun position(): Long? = service?.position()
+
     fun startParty(songs: List<Song>, from: String) = service?.startParty(songs, from)
     fun stopParty() = service?.stopParty()
 
@@ -180,7 +184,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun newPlayer(main: Boolean): ExoPlayer {
-        val shaper = FxProcessor(if (main) { l -> Extras._levels.value = l } else null)
+        val shaper = FxProcessor({ Extras._levels.subscriptionCount.value > 0 }, if (main) { l -> Extras._levels.value = l } else null)
         shapers += shaper
         shaper.fx = settings.fx
         return ExoPlayer.Builder(this, FxRenderers(this, shaper))
@@ -233,8 +237,10 @@ class PlaybackService : MediaSessionService() {
         if (Extras.party.value == null) store.savePlace(player.currentMediaItemIndex, player.currentPosition)
     }
 
+    internal fun position() = player.currentPosition
+
     private suspend fun tick() {
-        var n = 0
+        var saved = 0L
         while (true) {
             val now = SystemClock.elapsedRealtime()
             fader.tick(now)
@@ -243,8 +249,12 @@ class PlaybackService : MediaSessionService() {
                 Extras.sleepAt.value = null
                 player.pause()
             }
-            if (n++ % 200 == 0) savePlace()
-            delay(50)
+            if (now - saved >= 10_000) {
+                saved = now
+                savePlace()
+            }
+            // Blends and loops need a close watch. Otherwise the phone may rest longer.
+            delay(if (fader.busy || staysOnSong()) 50 else 250)
         }
     }
 
@@ -402,7 +412,12 @@ class PlaybackService : MediaSessionService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> =
-            Futures.immediateFuture(mediaItems.map(::playable).toMutableList())
+            // Headphones, cars and the lock screen may play and pause. What plays is only up to WUBZ itself.
+            if (controller.uid != Process.myUid()) {
+                Futures.immediateFailedFuture(UnsupportedOperationException())
+            } else {
+                Futures.immediateFuture(mediaItems.map(::playable).toMutableList())
+            }
     }
 
     /** Keeps trying through a switch from Wi-Fi to mobile data, but not when a song is simply gone. */

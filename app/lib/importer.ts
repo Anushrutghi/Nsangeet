@@ -176,6 +176,7 @@ const WHY: Record<string, string> = {
   "not-found": "Spotify can’t find this. If the playlist is private, make it public in Spotify and paste the link again.",
   empty: "This playlist has no songs.",
   unreachable: "Can’t reach Spotify right now.",
+  "slow-down": "That was a lot of links at once. Wait a minute, then try again.",
 };
 
 export type Imported = { id: string; name: string; more: boolean };

@@ -2,6 +2,8 @@ package app.wubz.player
 
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+import kotlin.math.ceil
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -17,7 +19,9 @@ data class Lyrics(val lines: List<LyricLine>, val plain: String, val recordDurat
      * the studio recording, and music videos often add an intro.
      */
     fun shift(song: Song, audioSeconds: Double): Double {
-        if (song.sync == "exact") return song.lyricOffset
+        // Checked against one video. A backup upload of another length needs its own guess.
+        val checked = audioSeconds <= 0 || song.duration <= 0 || abs(audioSeconds - song.duration) <= SAME
+        if (song.sync == "exact" && checked) return song.lyricOffset
         val length = if (audioSeconds > 0) audioSeconds else song.duration.toDouble()
         val end = lines.lastOrNull()?.time
         if (end == null || length <= 0) return song.lyricOffset
@@ -30,9 +34,33 @@ data class Lyrics(val lines: List<LyricLine>, val plain: String, val recordDurat
     }
 
     /** Index of the line being sung at [seconds], or -1 before the first. */
-    fun lineAt(seconds: Double) = lines.indexOfLast { it.time <= seconds }
+    fun lineAt(seconds: Double): Int {
+        var low = 0
+        var high = lines.size - 1
+        var found = -1
+        while (low <= high) {
+            val mid = (low + high) / 2
+            if (lines[mid].time <= seconds + LEAD) {
+                found = mid
+                low = mid + 1
+            } else high = mid - 1
+        }
+        return found
+    }
+
+    /** Milliseconds until the line after [line] is due, at most half a second. */
+    fun untilNext(line: Int, seconds: Double, speed: Float): Long {
+        val next = lines.getOrNull(line + 1) ?: return 500
+        return ceil((next.time - LEAD - seconds) / speed * 1000).toLong().coerceIn(4, 500)
+    }
 
     companion object {
+        /** Lines light up this much early, in seconds: the color takes a moment to change. The website does the same (timing.ts). */
+        const val LEAD = 0.1
+
+        /** The upload that plays is the one that was checked if its length is this close, in seconds. */
+        private const val SAME = 3.0
+
         private val STAMP = Regex("""\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]""")
 
         /** Parses "[mm:ss.xx]text" lines; one line may carry several times. */

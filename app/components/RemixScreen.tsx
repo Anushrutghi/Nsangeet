@@ -3,11 +3,10 @@
 import { memo, useMemo } from "react";
 import { CATALOG, HITS, NEPAL_HITS, REMIXES, TRACK_BY_ID, type Track } from "../lib/catalog";
 import { getEngine, useEngine, type Side } from "../lib/engine";
-import { setSettings, type Playlist } from "../lib/userdata";
+import { REMIX_LENGTHS, setSettings, type Playlist } from "../lib/userdata";
 import { NextIcon, PlayIcon } from "./icons";
 import Lyrics from "./Lyrics";
 import { allLists } from "./screens";
-import { REMIX_LENGTHS } from "./SettingsScreen";
 import { Art, SectionHead, TrackCard } from "./ui";
 
 type Source = { id: string; label: string; tracks: Track[] };
@@ -38,11 +37,6 @@ function DropLine({ side }: { side: Side }) {
   );
 }
 
-function Words({ side }: { side: Side }) {
-  const deck = useEngine(true).decks[side];
-  return <Lyrics track={deck.track} time={deck.time} videoDuration={deck.duration} playing={deck.playing} rate={deck.rate} onSeek={(t) => getEngine().seek(side, t)} />;
-}
-
 function OnAir({ track, side }: { track: Track; side: Side }) {
   const engine = getEngine();
   const { source } = useEngine().remix;
@@ -56,7 +50,7 @@ function OnAir({ track, side }: { track: Track; side: Side }) {
         </div>
         <Drop side={side} />
       </div>
-      <Words side={side} />
+      <Lyrics side={side} />
       <DropLine side={side} />
       <div className="chips">
         <button type="button" className="pill primary" onClick={() => engine.next()}>

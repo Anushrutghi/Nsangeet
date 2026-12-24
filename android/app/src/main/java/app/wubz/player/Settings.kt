@@ -94,7 +94,8 @@ class Settings private constructor(context: Context) {
         ownLogo = false
     }
 
-    var glass by choice("glass", GlassLevel.Strong)
+    /** Live blur is too much for a weak phone, so there it starts off. A choice made here always counts. */
+    var glass by choice("glass", if (isWeak(context)) GlassLevel.Off else GlassLevel.Strong)
     var motion by saved("motion", true)
     var textSize by saved("textSize", 1f)
 
@@ -150,6 +151,21 @@ class Settings private constructor(context: Context) {
         songSounds = more + songSounds
         saveSongs()
         onChange?.invoke()
+    }
+
+    /** By song: seconds its lyrics were moved by hand. */
+    var nudges by mutableStateOf(runCatching { nudgesFromJson(JSONObject(prefs.getString("nudges", null) ?: "{}")) }.getOrDefault(emptyMap()))
+        private set
+
+    /** Moves a song's lyrics: later if more than 0. */
+    fun nudge(id: String, seconds: Double) = saveNudges(nudges + (id to seconds))
+
+    /** Adds those of a backup, keeping what is here. */
+    fun addNudges(more: Map<String, Double>) = saveNudges(more + nudges)
+
+    private fun saveNudges(all: Map<String, Double>) {
+        nudges = all.mapValues { (_, v) -> Math.round(v.coerceIn(-MOST_NUDGE, MOST_NUDGE) * 10) / 10.0 }.filterValues { it != 0.0 }
+        prefs.edit { putString("nudges", JSONObject(nudges).toString()) }
     }
 
     var speed: Float
@@ -241,6 +257,11 @@ class Settings private constructor(context: Context) {
         fun get(context: Context): Settings = instance ?: synchronized(this) {
             instance ?: Settings(context.applicationContext).also { instance = it }
         }
+
+        private const val MOST_NUDGE = 60.0
+
+        fun nudgesFromJson(o: JSONObject): Map<String, Double> =
+            o.keys().asSequence().map { it to o.optDouble(it, 0.0) }.filter { (_, v) -> v.isFinite() && kotlin.math.abs(v) <= MOST_NUDGE }.toMap()
 
         fun soundsToJson(sounds: Map<String, Sound>) = JSONObject().apply { sounds.forEach { (id, sound) -> put(id, sound.toJson()) } }
 

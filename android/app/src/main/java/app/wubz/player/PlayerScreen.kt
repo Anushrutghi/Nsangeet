@@ -4,7 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -39,18 +38,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,13 +60,18 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -74,9 +80,11 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import java.util.Locale
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class Pane { Cover, UpNext, Lyrics, Sound }
@@ -95,14 +103,20 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Mo
     Ambient(song)
     // Pull the player down to close it.
     val far = with(LocalDensity.current) { 110.dp.toPx() }
-    var pull by remember { mutableFloatStateOf(0f) }
-    val pulled by animateFloatAsState(pull, spring(0.85f, 700f), label = "pull")
+    // Sticks to the finger, and only moves a finished picture: nothing is laid out or composed again.
+    val pulled = remember { Animatable(0f) }
+    val moves = rememberCoroutineScope()
     val drag = Modifier.draggable(
-        rememberDraggableState { pull = (pull + it).coerceAtLeast(0f) }, Orientation.Vertical, enabled = pane == Pane.Cover,
-        onDragStopped = { speed -> if (pull > far || speed > 2500) onClose(); pull = 0f },
+        rememberDraggableState { by -> moves.launch { pulled.snapTo((pulled.value + by).coerceAtLeast(0f)) } }, Orientation.Vertical, enabled = pane == Pane.Cover,
+        onDragStopped = { speed ->
+            if (pulled.value > far || speed > 2500) onClose()
+            moves.launch { pulled.animateTo(0f, spring(0.85f, 700f)) }
+        },
     )
+    // The words are there before they are asked for.
+    LaunchedEffect(song.id) { withContext(Dispatchers.IO) { runCatching { model.lyrics.get(song) } } }
     val motion = model.settings.motion
-    Column(drag.fillMaxSize().offset { IntOffset(0, pulled.roundToInt()) }.systemBarsPadding()) {
+    Column(drag.fillMaxSize().graphicsLayer { translationY = pulled.value }.systemBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             IconAction(Icons.Down, "Close player", size = 30, onClick = onClose)
             Box(Modifier.weight(1f).padding(horizontal = 8.dp), Alignment.Center) {
@@ -138,10 +152,7 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Mo
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 IconAction(Icons.Shuffle, "Shuffle what’s next", Wubz.Dim, onClick = model::shuffleUpcoming)
                 IconAction(Icons.Previous, "Previous", size = 36, onClick = model::previous)
-                val round by animateIntAsState(if (model.playing) 34 else 50, spring(0.6f, 400f), label = "button")
-                Box(Modifier.size(68.dp).clip(RoundedCornerShape(round)).background(Wubz.Highlight).clickable(onClick = model::toggle), Alignment.Center) {
-                    PlayPause(model, 36, Wubz.OnAccent)
-                }
+                PlayButton(model)
                 IconAction(Icons.Next, "Next", size = 36, onClick = model::next)
                 val (icon, label) = when (model.repeat) {
                     Player.REPEAT_MODE_ONE -> Icons.RepeatOne to "Repeating this song"
@@ -169,6 +180,15 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Mo
             }
         }
     }
+    }
+}
+
+/** Rounder while the music rests. */
+@Composable
+private fun PlayButton(model: AppModel) {
+    val round by animateIntAsState(if (model.playing) 34 else 50, spring(0.6f, 400f), label = "button")
+    Box(Modifier.size(68.dp).clip(RoundedCornerShape(round)).background(Wubz.Highlight).clickable(onClick = model::toggle), Alignment.Center) {
+        PlayPause(model, 36, Wubz.OnAccent)
     }
 }
 
@@ -205,23 +225,23 @@ private fun Switcher(model: AppModel) {
 private fun SwipeCover(model: AppModel, song: Song, cover: Modifier) = BoxWithConstraints(Modifier.fillMaxSize(), Alignment.Center) {
     val side = minOf(maxWidth, maxHeight, 460.dp)
     val far = with(LocalDensity.current) { side.toPx() } / 4
-    var drag by remember { mutableFloatStateOf(0f) }
+    val drag = remember { Animatable(0f) }
+    val moves = rememberCoroutineScope()
     var forward by remember { mutableStateOf(true) }
     var last by remember { mutableIntStateOf(model.index) }
     if (model.index != last) {
         forward = model.index > last || model.index == 0
         last = model.index
     }
-    val shown by animateFloatAsState(drag, label = "drag")
     val speed = if (model.settings.motion) 300 else 0
     AnimatedContent(
         song,
-        Modifier.size(side).offset { IntOffset(shown.roundToInt(), 0) }.draggable(
-            rememberDraggableState { drag += it },
+        Modifier.size(side).graphicsLayer { translationX = drag.value }.draggable(
+            rememberDraggableState { by -> moves.launch { drag.snapTo(drag.value + by) } },
             Orientation.Horizontal,
             onDragStopped = {
-                if (drag < -far) model.next() else if (drag > far) model.previousSong()
-                drag = 0f
+                if (drag.value < -far) model.next() else if (drag.value > far) model.previousSong()
+                moves.launch { drag.animateTo(0f, spring()) }
             },
         ),
         transitionSpec = {
@@ -290,8 +310,18 @@ private fun PlainLyrics(text: String) {
 @Composable
 private fun TimedLyrics(model: AppModel, song: Song, lyrics: Lyrics, size: Int) {
     val part = model.partStart()
-    val shift = lyrics.shift(song, model.songLength()) - part
-    val active = lyrics.lineAt(rememberPosition(model) - shift)
+    val nudge = model.settings.nudges[song.id] ?: 0.0
+    val shift = lyrics.shift(song, model.songLength()) - part + nudge
+    val speed = model.settings.speed
+    var active by remember(lyrics) { mutableIntStateOf(-1) }
+    // Looks again exactly when the next line is due, and twice a second for seeking and loading.
+    LaunchedEffect(lyrics, shift, speed, model.playing) {
+        while (true) {
+            val at = model.position() - shift
+            active = lyrics.lineAt(at)
+            delay(if (model.playing) lyrics.untilNext(active, at, speed) else 250)
+        }
+    }
     val state = rememberLazyListState()
     val dragging by state.interactionSource.collectIsDraggedAsState()
     var touchedAt by remember { mutableLongStateOf(0L) }
@@ -302,7 +332,7 @@ private fun TimedLyrics(model: AppModel, song: Song, lyrics: Lyrics, size: Int) 
         LaunchedEffect(active) {
             if (active >= 0 && System.currentTimeMillis() - touchedAt > 4000) state.animateScrollToItem(active, -third)
         }
-        LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(top = 24.dp, bottom = maxHeight / 2)) {
+        LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(top = 48.dp, bottom = maxHeight / 2)) {
             itemsIndexed(lyrics.lines) { i, l ->
                 val ink by animateColorAsState(if (i == active) Wubz.Text else Wubz.Dim.copy(alpha = 0.6f), tween(250), label = "line")
                 Text(
@@ -315,5 +345,40 @@ private fun TimedLyrics(model: AppModel, song: Song, lyrics: Lyrics, size: Int) 
                 )
             }
         }
+        // Moves the words for this song. WUBZ remembers it.
+        Row(Modifier.align(Alignment.TopEnd).clip(CircleShape).background(Wubz.Raised.copy(alpha = 0.85f)), verticalAlignment = Alignment.CenterVertically) {
+            Nudge("−", "Lyrics earlier") { model.settings.nudge(song.id, (model.settings.nudges[song.id] ?: 0.0) - 0.1) }
+            OneLine(f(if (nudge == 0.0) "%.1f s" else "%+.1f s", nudge.toFloat()), Wubz.Dim, 13)
+            Nudge("+", "Lyrics later") { model.settings.nudge(song.id, (model.settings.nudges[song.id] ?: 0.0) + 0.1) }
+        }
     }
+}
+
+/** One step for a tap, and on and on while it is held. */
+@Composable
+private fun Nudge(sign: String, label: String, onStep: () -> Unit) {
+    val step by rememberUpdatedState(onStep)
+    Box(
+        Modifier.size(44.dp).pointerInput(Unit) {
+            detectTapGestures(onPress = {
+                coroutineScope {
+                    step()
+                    val more = launch {
+                        delay(450)
+                        while (true) {
+                            step()
+                            delay(90)
+                        }
+                    }
+                    tryAwaitRelease()
+                    more.cancel()
+                }
+            })
+        }.semantics {
+            role = Role.Button
+            contentDescription = label
+            onClick { step(); true }
+        },
+        Alignment.Center,
+    ) { Text(sign, color = Wubz.Text, fontSize = 20.sp) }
 }
