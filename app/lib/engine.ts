@@ -205,7 +205,6 @@ export class DJEngine {
     this.restore();
     this.connect(hosts, 0);
     this.ticker = window.setInterval(() => this.tick(), 250);
-    this.mixTicker = window.setInterval(() => this.mixStep(), 40);
     this.saveTicker = window.setInterval(() => this.save(), 4000);
     document.addEventListener("visibilitychange", this.onHide);
     window.addEventListener("pagehide", this.save);
@@ -855,11 +854,14 @@ export class DJEngine {
     }
     this.mix = { to, start: null, dur: seconds * 1000, x0: this.state.xf, x1, asked: performance.now() };
     this.set({ mixing: true });
+    // Only runs during a blend.
+    window.clearInterval(this.mixTicker);
+    this.mixTicker = window.setInterval(() => this.mixStep(), 40);
   }
 
   private mixStep() {
     const m = this.mix;
-    if (!m) return;
+    if (!m) return window.clearInterval(this.mixTicker);
     const now = performance.now();
     if (m.start == null) {
       // Wait for the incoming deck to actually make sound (max 6s).
@@ -989,6 +991,18 @@ export class DJEngine {
     }
     const t = this.pickNext(deck.track);
     if (t) this.load(d, t, { play: wanted });
+  }
+
+  /** Seconds into the song on deck `d` right now, from the player itself. */
+  now(d: Side): number {
+    const { time, track } = this.state.decks[d];
+    if (!track || this.preload[d] || this.startAt[d] > 0) return time;
+    try {
+      const t = this.players[d]?.getCurrentTime();
+      return typeof t === "number" && Number.isFinite(t) ? t : time;
+    } catch {
+      return time;
+    }
   }
 
   private dur(d: Side) {

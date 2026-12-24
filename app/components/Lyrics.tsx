@@ -1,29 +1,51 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { type Track } from "../lib/catalog";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { getEngine, useEngine, type Side } from "../lib/engine";
 import { fetchLyrics, lyricShift, type LyricsData } from "../lib/lyrics";
 import { useActiveLine } from "../lib/useActiveLine";
+import { setNudge, userStore } from "../lib/userdata";
 
-export { fetchLyrics };
+/** Moves the words 0.1 s for each tap, and on and on while it is held. */
+function Nudge({ by, id, label, children }: { by: number; id: string; label: string; children: string }) {
+  const timer = useRef(0);
+  const held = useRef(false);
+  const move = () => setNudge(id, (userStore.get().nudges[id] ?? 0) + by);
+  const stop = () => window.clearInterval(timer.current);
+  useEffect(() => () => window.clearInterval(timer.current), []);
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onPointerDown={() => {
+        held.current = false;
+        stop();
+        const from = Date.now();
+        timer.current = window.setInterval(() => {
+          if (Date.now() - from < 450) return;
+          held.current = true;
+          move();
+        }, 90);
+      }}
+      onPointerUp={stop}
+      onPointerLeave={stop}
+      onPointerCancel={stop}
+      onClick={() => {
+        // The hold already moved them.
+        if (!held.current) move();
+        held.current = false;
+      }}
+    >
+      {children}
+    </button>
+  );
+}
 
-type Props = {
-  track: Track | null;
-  time: number;
-  videoDuration: number;
-  playing: boolean;
-  rate: number;
-  /** A tap on a line goes to where it is sung. */
-  onSeek: (time: number) => void;
-};
-
-function Lyrics({ track, time, videoDuration, playing, rate, onSeek }: Props) {
-  const [state, setState] = useState<{
-    id: string;
-    status: "loading" | "ok" | "missing";
-    data: LyricsData | null;
-  }>({ id: "", status: "loading", data: null });
-  const [nudge, setNudge] = useState<{ id: string; v: number }>({ id: "", v: 0 });
+/** The words of the song on a deck. It only works while it is `on` screen. */
+function Lyrics({ side, on = true }: { side: Side; on?: boolean }) {
+  const { track, duration, playing, rate } = useEngine().decks[side];
+  const nudges = useSyncExternalStore(userStore.subscribe, userStore.get, userStore.server).nudges;
+  const [state, setState] = useState<{ id: string; status: "ok" | "missing"; data: LyricsData | null }>({ id: "", status: "missing", data: null });
   const boxRef = useRef<HTMLDivElement | null>(null);
   const activeRef = useRef<HTMLButtonElement | null>(null);
   const manualRef = useRef(0);
@@ -32,8 +54,7 @@ function Lyrics({ track, time, videoDuration, playing, rate, onSeek }: Props) {
     if (!track) return;
     let live = true;
     fetchLyrics(track).then((data) => {
-      if (!live) return;
-      setState({ id: track.id, status: data ? "ok" : "missing", data });
+      if (live) setState({ id: track.id, status: data ? "ok" : "missing", data });
     });
     return () => {
       live = false;
@@ -42,92 +63,83 @@ function Lyrics({ track, time, videoDuration, playing, rate, onSeek }: Props) {
 
   const current = track && state.id === track.id ? state : null;
   const data = current?.data ?? null;
-  const userNudge = track && nudge.id === track.id ? nudge.v : 0;
-
-  // Line the studio-timed lyrics up with the video (intros etc).
-  const durSec = Math.round(videoDuration);
-  const autoOffset = useMemo(() => (track ? lyricShift(track, data, durSec) : 0), [data, durSec, track]);
-
-  const offset = autoOffset + userNudge;
   const lines = data?.lines;
-
-  const active = useActiveLine(lines, time, offset, playing, rate);
+  const nudge = track ? (nudges[track.id] ?? 0) : 0;
+  // Line the studio-timed lyrics up with the video (intros etc).
+  const offset = useMemo(() => (track ? lyricShift(track, data, duration) : 0), [data, duration, track]) + nudge;
+  const now = useCallback(() => getEngine().now(side), [side]);
+  const active = useActiveLine(lines, now, offset, playing, rate, on);
 
   // Keep the active line centred unless the listener is scrolling.
   useEffect(() => {
     const box = boxRef.current;
     const el = activeRef.current;
-    if (!box || !el) return;
+    if (!on || !box || !el) return;
     if (Date.now() - manualRef.current < 4000) return;
     const target = el.offsetTop - box.clientHeight / 2 + el.offsetHeight / 2;
-    box.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
-  }, [active]);
+    const calm = document.documentElement.dataset.motion === "false";
+    box.scrollTo({ top: Math.max(0, target), behavior: calm ? "instant" : "smooth" });
+  }, [active, on]);
 
-  // Plain lyrics drift with playback progress.
+  // Words without times drift along with the song.
+  const plain = !!data && !data.lines.length;
   useEffect(() => {
-    const box = boxRef.current;
-    if (!box || !data || data.lines.length || videoDuration <= 0) return;
-    if (Date.now() - manualRef.current < 4000) return;
-    const max = box.scrollHeight - box.clientHeight;
-    if (max > 0) box.scrollTop = Math.round((time / videoDuration) * max);
-  }, [data, time, videoDuration]);
+    if (!on || !plain || duration <= 0) return;
+    const drift = () => {
+      const box = boxRef.current;
+      if (!box || Date.now() - manualRef.current < 4000) return;
+      const max = box.scrollHeight - box.clientHeight;
+      if (max > 0) box.scrollTop = Math.round((now() / duration) * max);
+    };
+    drift();
+    if (!playing) return;
+    const timer = window.setInterval(drift, 250);
+    return () => window.clearInterval(timer);
+  }, [on, plain, duration, now, playing]);
 
   const markManual = () => {
     manualRef.current = Date.now();
   };
 
-  const setOffset = (d: number) => {
-    if (!track) return;
-    setNudge({ id: track.id, v: Math.round((userNudge + d) * 10) / 10 });
-  };
-
   return (
     <section className="panel lyrics">
       <header className="panel-head">
-        {lines && lines.length > 0 && (
-          <div className="sync-nudge" title="Shift lyric timing">
-            <button type="button" onClick={() => setOffset(-0.5)} aria-label="Lyrics earlier">
+        {track && lines && lines.length > 0 && (
+          <div className="sync-nudge" title="Shift lyric timing. WUBZ remembers it for this song">
+            <Nudge id={track.id} by={-0.1} label="Lyrics earlier">
               −
-            </button>
-            <span>{userNudge > 0 ? `+${userNudge}` : userNudge}s</span>
-            <button type="button" onClick={() => setOffset(0.5)} aria-label="Lyrics later">
+            </Nudge>
+            <span>
+              {nudge > 0 ? "+" : ""}
+              {nudge.toFixed(1)}s
+            </span>
+            <Nudge id={track.id} by={0.1} label="Lyrics later">
               +
-            </button>
+            </Nudge>
           </div>
         )}
       </header>
-      <div
-        className="lyrics-scroll"
-        ref={boxRef}
-        onWheel={markManual}
-        onTouchStart={markManual}
-      >
+      <div className="lyrics-scroll" ref={boxRef} onWheel={markManual} onTouchStart={markManual}>
         {!track && <div className="lyrics-empty">♪</div>}
         {track && !current && <div className="lyrics-empty">Finding lyrics…</div>}
-        {current?.status === "missing" && (
-          <div className="lyrics-empty">No lyrics for this song</div>
-        )}
-        {lines && lines.length > 0 &&
-          lines.map((l, i) => (
-            <button
-              key={`${current?.id}-${i}`}
-              type="button"
-              ref={i === active ? activeRef : undefined}
-              className={`lyric ${i === active ? "on" : i < active ? "past" : ""}`}
-              onClick={() => {
-                manualRef.current = 0;
-                onSeek(Math.max(0, l.time + offset));
-              }}
-            >
-              {l.text}
-            </button>
-          ))}
-        {data && !data.lines.length &&
+        {current?.status === "missing" && <div className="lyrics-empty">No lyrics for this song</div>}
+        {lines?.map((l, i) => (
+          <button
+            key={`${current?.id}-${i}`}
+            type="button"
+            ref={i === active ? activeRef : undefined}
+            className={`lyric ${i === active ? "on" : ""}`}
+            onClick={() => {
+              manualRef.current = 0;
+              getEngine().seek(side, Math.max(0, l.time + offset));
+            }}
+          >
+            {l.text}
+          </button>
+        ))}
+        {plain &&
           (data.plain || "Lyrics unavailable").split("\n").map((l, i) => (
-            <div
-              key={`${current?.id}-${i}`}
-              className="lyric plain"
-            >
+            <div key={`${current?.id}-${i}`} className="lyric plain">
               {l || "\u00a0"}
             </div>
           ))}

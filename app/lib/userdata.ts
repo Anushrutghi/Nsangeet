@@ -4,6 +4,7 @@
 
 import { isColor, LOGO, logoInk, logoQuery, logoSvg } from "./logo";
 import { TRACK_BY_ID, type Track } from "./catalog";
+import { isWeak, WEAK_TEST } from "./device";
 import type { Named } from "./match";
 
 /** A song an imported playlist asks for. `id` once found; `missing` if looked for in vain. */
@@ -38,6 +39,8 @@ export type Settings = {
   logoTo: string;
   /** How see-through the bars and menus are. */
   glass: "off" | "light" | "strong";
+  /** Chosen by you. Until then a weak device gets the solid look. */
+  glassPicked: boolean;
   /** 1 is normal. */
   textSize: number;
   compact: boolean;
@@ -55,6 +58,9 @@ export type Settings = {
   dropSounds: boolean;
 };
 
+/** About how long Remix can stay with a song. */
+export const REMIX_LENGTHS = [30, 45, 60, 90];
+
 export const DEFAULTS: Settings = {
   name: "",
   theme: "auto",
@@ -63,6 +69,7 @@ export const DEFAULTS: Settings = {
   logoFrom: LOGO.from,
   logoTo: LOGO.to,
   glass: "strong",
+  glassPicked: false,
   textSize: 1,
   compact: false,
   motion: true,
@@ -86,6 +93,8 @@ export type UserData = {
   songs: Track[];
   /** By song. */
   sounds: Record<string, Sound>;
+  /** By song: seconds its lyrics were moved by hand. */
+  nudges: Record<string, number>;
   settings: Settings;
 };
 
@@ -98,6 +107,7 @@ const EMPTY: UserData = {
   searches: [],
   songs: [],
   sounds: {},
+  nudges: {},
   settings: DEFAULTS,
 };
 
@@ -156,9 +166,16 @@ function read(raw: unknown): UserData {
         s && typeof s === "object" ? [[id, { ...s, speed: within(s.speed, 0.5, 2), times: Math.round(within(s.times, 1, 10)) }]] : [],
       ),
     ),
+    nudges: Object.fromEntries(
+      Object.entries((d.nudges && typeof d.nudges === "object" ? d.nudges : {}) as Record<string, unknown>).filter(
+        (n): n is [string, number] => typeof n[1] === "number" && Number.isFinite(n[1]) && n[1] !== 0 && Math.abs(n[1]) <= MOST_NUDGE,
+      ),
+    ),
     settings: settings as Settings,
   };
 }
+
+const MOST_NUDGE = 60;
 
 const within = (v: unknown, min: number, max: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : 1);
 
@@ -254,6 +271,19 @@ export function setSound(id: string, patch: Partial<Sound> | null) {
   commit({ sounds: patch ? { ...rest, [id]: { ...(old ?? { speed: data.settings.speed, times: 1 }), ...patch } } : rest, ...keep([id]) });
 }
 
+/** Moves a song's lyrics: later if more than 0. */
+export function setNudge(id: string, seconds: number) {
+  load();
+  const nudges = { ...data.nudges };
+  const v = Math.round(Math.min(MOST_NUDGE, Math.max(-MOST_NUDGE, seconds)) * 10) / 10;
+  if (v) nudges[id] = v;
+  else delete nudges[id];
+  commit({ nudges });
+}
+
+/** The glass that is shown: a weak device starts without it. */
+export const glassOf = (s: Settings) => (!s.glassPicked && s.glass === "strong" && isWeak() ? "off" : s.glass);
+
 export function setSettings(patch: Partial<Settings>) {
   load();
   commit({ settings: { ...data.settings, ...patch } });
@@ -281,7 +311,8 @@ let watching: MutationObserver | undefined;
 
 /** Puts the look on <html>, where the CSS reads it. */
 export function applyLook() {
-  const { theme, accent, glass, textSize, compact, motion, logoFrom, logoTo } = userStore.get().settings;
+  const { theme, accent, textSize, compact, motion, logoFrom, logoTo } = userStore.get().settings;
+  const glass = glassOf(userStore.get().settings);
   Object.assign(document.documentElement.dataset, { theme, accent, glass, compact, motion });
   const { style } = document.documentElement;
   style.setProperty("--type", `${textSize}`);
@@ -299,7 +330,7 @@ export function applyLook() {
 }
 
 /** The same, before the first paint, so the page never flashes. */
-export const LOOK_SCRIPT = `try{var s=(JSON.parse(localStorage.getItem("${USER_KEY}"))||{}).settings||{},d=document.documentElement.dataset;d.theme=!s.theme||(s.look!==2&&s.theme=="midnight")?"auto":s.theme;d.accent=s.accent||"lime";d.compact=!!s.compact;d.motion=s.motion!==false;d.glass=s.glass||"strong";var y=document.documentElement.style,f=s.logoFrom||"${DEFAULTS.logoFrom}",t=s.logoTo||"${DEFAULTS.logoTo}",l=function(h){var n=parseInt(h.slice(1),16);return(n>>16)*.3+(n>>8&255)*.59+(n&255)*.11};y.setProperty("--type",+s.textSize||1);y.setProperty("--logo-from",f);y.setProperty("--logo-to",t);y.setProperty("--logo-ink",l(f)+l(t)>340?"#080b14":"#ffffff")}catch(e){}`;
+export const LOOK_SCRIPT = `try{var s=(JSON.parse(localStorage.getItem("${USER_KEY}"))||{}).settings||{},d=document.documentElement.dataset;d.theme=!s.theme||(s.look!==2&&s.theme=="midnight")?"auto":s.theme;d.accent=s.accent||"lime";d.compact=!!s.compact;d.motion=s.motion!==false;d.glass=s.glass&&(s.glassPicked||s.glass!="strong")?s.glass:${WEAK_TEST}?"off":"strong";var y=document.documentElement.style,f=s.logoFrom||"${DEFAULTS.logoFrom}",t=s.logoTo||"${DEFAULTS.logoTo}",l=function(h){var n=parseInt(h.slice(1),16);return(n>>16)*.3+(n>>8&255)*.59+(n&255)*.11};y.setProperty("--type",+s.textSize||1);y.setProperty("--logo-from",f);y.setProperty("--logo-to",t);y.setProperty("--logo-ink",l(f)+l(t)>340?"#080b14":"#ffffff")}catch(e){}`;
 
 // ---------- playlists ----------
 
@@ -360,6 +391,7 @@ export function restore(text: string) {
     playlists: [...data.playlists, ...b.playlists.filter((p) => !ids.has(p.id))],
     songs: [...songs.values()],
     sounds: { ...b.sounds, ...data.sounds },
+    nudges: { ...b.nudges, ...data.nudges },
     // A backup of the Android app has no website settings.
     ...(raw.settings ? { settings: b.settings } : {}),
   });

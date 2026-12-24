@@ -15,6 +15,9 @@ settings are kept in the browser (or on the phone, in the Android app).
 | `lib/importer.ts` | Turns a Spotify link or a list into a playlist, song by song, and goes on after a reload |
 | `lib/files.ts`, `lib/tags.ts` | Your own music files: kept in the browser, played by the page itself, so they go on behind a locked screen |
 | `lib/logo.ts`, `logo.png`, `app.webmanifest` | The logo in any two colors, for the tab and the home screen |
+| `lib/timing.ts`, `lib/useActiveLine.ts` | Which lyric line is on, and a timer that wakes up exactly when the next one is due |
+| `lib/device.ts` | Spots weak devices: they get the solid look instead of glass, and simpler movement |
+| `lib/limit.ts` | Request limits and the short-lived cache of the `api` routes |
 | `lib/shelves.ts` | New songs and charts on Discover |
 | `lib/similar.ts` | Radio and Made for you |
 | `lib/nav.ts`, `lib/pages.ts` | Page addresses that change without stopping the music |
@@ -51,7 +54,7 @@ change without notice.
 ## Movement
 
 `lib/morph.ts` wraps page changes and the opening player in the browser's view transitions, so a
-cover grows into its page. The Android app does the same with shared elements (`Modifier.morph`).
+cover grows into its page. Weak devices skip that, because it runs on the same thread as everything else. The Android app does the same with shared elements (`Modifier.morph`).
 
 ## Android app (`android/`)
 
@@ -61,3 +64,16 @@ the screen. `Dsp.kt` and `FxProcessor.kt` hold the equalizer and effects, and
 `Video.kt` shows a song's video without sound, next to the audio from the service.
 `Logo.kt` draws the logo and switches the home screen icon: the manifest has one entry for each ready color.
 Backups (`Store.kt`, `lib/userdata.ts`) have one format, so they move between the app and the website.
+`Device.kt` asks for the screen's fastest refresh rate and spots weak phones, where glass starts off.
+
+Effects fade in over about 30 ms, on blocks of 32 sounds, so changes never click. `Levels` only measures while
+moving bars are on screen. The voice remover takes out what both ears share, except the bass; a singer who isn't in the middle stays.
+
+The release build is shrunk by R8. The YouTube library and its JavaScript engine look things up by name:
+what they need is in `app/keep.pro`. If YouTube stops working only in the release build, look there first.
+
+## Lyrics timing
+
+Both players use the same rules. A line lights up 0.1 s early. "exact" timing in the catalog was checked against
+one video, so it only counts when the video that plays is within 3 s of that length. The − and + buttons move
+the words of one song by 0.1 s, and are kept in `nudges` in backups.

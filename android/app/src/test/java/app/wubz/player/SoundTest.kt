@@ -57,6 +57,30 @@ class SoundTest {
         assertTrue("wide", loudness(shaped(side, Fx(wide = 1f))) > loudness(side) * 1.7)
     }
 
+    /** A click is a sudden bend in the sound. */
+    @Test
+    fun changesNeverClick() {
+        fun bend(p: ShortArray) = (4 until p.size).maxOf { abs(p[it] - 2 * p[it - 2] + p[it - 4]) }
+        for (fx in listOf(Fx(voice = 1f), Fx(bass = 9f), Fx(spin = 1f), Fx(wide = 1f), Fx(reverb = 0.6f), Fx(eq = List(10) { if (it % 2 == 0) 5f else -4f }))) {
+            val shaper = SoundShaper(rate, 2)
+            val out = tone(220.0, 0.27).toList().chunked(4096).flatMapIndexed { i, part ->
+                part.toShortArray().also { shaper.set(if (i / 3 % 2 == 1) fx else Fx()); shaper.run(it) }.toList()
+            }
+            assertTrue("$fx ${bend(out.toShortArray())}", bend(out.toShortArray()) < 600)
+        }
+    }
+
+    @Test
+    fun turningEverythingOffGivesTheSongBack() {
+        val shaper = SoundShaper(rate, 2)
+        shaper.set(Fx(List(10) { 4f }, 6f, 0.5f, 1f, 1f, 1f, true))
+        shaper.run(tone(440.0))
+        shaper.set(Fx())
+        shaper.run(tone(440.0))
+        val song = tone(440.0)
+        assertArrayEquals(song, song.copyOf().also { shaper.run(it) })
+    }
+
     @Test
     fun goesBackForLoopsAndMoreRounds() {
         assertEquals(null, jumpBack(5_000, 200_000, null))

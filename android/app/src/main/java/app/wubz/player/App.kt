@@ -9,7 +9,6 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -50,6 +49,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableDoubleState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -328,14 +328,17 @@ private fun TabBar(tab: Tab, onTab: (Tab) -> Unit) {
 /** Seconds into the song, updated while it plays. */
 @Composable
 fun rememberPosition(model: AppModel): Double {
-    var position by remember { mutableDoubleStateOf(model.position()) }
-    LaunchedEffect(model.song?.id, model.playing) {
-        do {
-            position = model.position()
-            delay(250)
-        } while (true)
+    val position = remember { mutableDoubleStateOf(model.position()) }
+    FollowPosition(model, position)
+    return position.doubleValue
+}
+
+@Composable
+private fun FollowPosition(model: AppModel, position: MutableDoubleState) = LaunchedEffect(model.song?.id, model.playing) {
+    while (true) {
+        position.doubleValue = model.position()
+        delay(250)
     }
-    return position
 }
 
 @Composable
@@ -356,12 +359,22 @@ private fun MiniPlayer(model: AppModel, song: Song, cover: Modifier, onOpen: () 
                 IconAction(Icons.Next, "Next", onClick = model::next)
             }
         }
-        val now = (rememberPosition(model) / model.duration().coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
-        val part by animateFloatAsState(now, tween(260, easing = LinearEasing), label = "progress")
-        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(2.dp).background(Wubz.Text.copy(alpha = 0.14f))) {
-            Box(Modifier.fillMaxWidth(part).height(2.dp).background(Wubz.Highlight))
-        }
+        Progress(model)
     }
+}
+
+/** Only draws again, a few times a second: a song moves this line by less than a dot each time. */
+@Composable
+private fun Progress(model: AppModel) {
+    val position = remember { mutableDoubleStateOf(0.0) }
+    FollowPosition(model, position)
+    val line = Wubz.Text.copy(alpha = 0.14f)
+    val done = Wubz.Highlight
+    Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(2.dp).drawBehind {
+        val part = (position.doubleValue / model.duration().coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
+        drawRect(line)
+        drawRect(done, size = Size(size.width * part, size.height))
+    })
 }
 
 /** The triangle and the two bars are the same two shapes, so one turns into the other. */

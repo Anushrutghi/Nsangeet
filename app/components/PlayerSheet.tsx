@@ -9,165 +9,68 @@ import {
   ChevronDownIcon,
   HeartIcon,
   MoonIcon,
-  NextIcon,
   PlusIcon,
-  PrevIcon,
   QueueIcon,
   RadioIcon,
-  RepeatIcon,
   ShareIcon,
-  ShuffleIcon,
   VideoIcon,
-  VolumeIcon,
 } from "./icons";
+import Ambient from "./Ambient";
+import { DeckSeek, Transport, Volume } from "./controls";
 import Lyrics from "./Lyrics";
 import QueueView from "./QueueView";
 import { Mosaic, allLists } from "./screens";
 import { Choice, CrossfadeChoice, Row, SleepChoice, SpeedAmount, SpeedChoice, Switch } from "./SettingsScreen";
 import { AddToPlaylist, Art, Dialog, LikesCtx, share, toast, useActions } from "./ui";
 
-/** Seek slider that follows a deck's clock without re-rendering its parent. */
-export function DeckSeek({ side, active = true }: { side: Side; active?: boolean }) {
-  const { time, duration } = useEngine(active).decks[side];
-  const [drag, setDrag] = useState<number | null>(null);
-  const shown = drag ?? time;
-  const pct = duration > 0 ? Math.min(100, (shown / duration) * 100) : 0;
-  const drop = () => {
-    if (drag != null) getEngine().seek(side, drag);
-    setDrag(null);
-  };
-  return (
-    <div className="seek" onClick={(e) => e.stopPropagation()}>
-      <span>{formatTime(shown)}</span>
-      <input
-        type="range"
-        min={0}
-        max={Math.max(1, Math.round(duration * 10))}
-        value={Math.round(shown * 10)}
-        style={{ "--pct": `${pct}%` } as React.CSSProperties}
-        onChange={(e) => setDrag(+e.target.value / 10)}
-        onPointerUp={drop}
-        onKeyUp={drop}
-        aria-label="Seek"
-        aria-valuetext={formatTime(shown)}
-      />
-      <span>{formatTime(duration)}</span>
-    </div>
-  );
-}
-
-function DeckLyrics({ side, active }: { side: Side; active: boolean }) {
-  const deck = useEngine(active).decks[side];
-  return <Lyrics track={deck.track} time={deck.time} videoDuration={deck.duration} playing={deck.playing} rate={deck.rate} onSeek={(t) => getEngine().seek(side, t)} />;
-}
-
-export function Volume({ value }: { value: number }) {
-  return (
-    <label className="volume" onClick={(e) => e.stopPropagation()}>
-      <VolumeIcon />
-      <input
-        type="range"
-        className="slider"
-        min={0}
-        max={100}
-        value={Math.round(value * 100)}
-        style={{ "--pct": `${value * 100}%` } as React.CSSProperties}
-        aria-label="Volume"
-        onChange={(e) => setSettings({ volume: +e.target.value / 100 })}
-      />
-    </label>
-  );
-}
-
-export function Transport({
-  deck,
-  side,
-  shuffle,
-  repeat,
-  large = false,
-}: {
-  deck: DeckState;
-  side: Side;
-  shuffle: boolean;
-  repeat: Repeat;
-  large?: boolean;
-}) {
-  const engine = getEngine();
-  const skip = large ? 34 : 24;
-  return (
-    <div className={`transport ${large ? "large" : ""}`} onClick={(e) => e.stopPropagation()}>
-      <button
-        type="button"
-        className={`icon-btn extra ${shuffle ? "on" : ""}`}
-        aria-label="Shuffle"
-        aria-pressed={shuffle}
-        onClick={() => engine.setShuffle(!shuffle)}
-      >
-        <ShuffleIcon size={20} />
-      </button>
-      <button type="button" className="icon-btn extra" aria-label="Previous" onClick={() => engine.prev()}>
-        <PrevIcon size={skip} />
-      </button>
-      <button
-        type="button"
-        className={`play ${deck.playing ? "playing" : ""} ${deck.buffering ? "loading" : ""}`}
-        aria-label={deck.playing ? "Pause" : "Play"}
-        onClick={() => engine.toggle(side)}
-      >
-        <span className="play-icon" />
-      </button>
-      <button type="button" className="icon-btn" aria-label="Next" onClick={() => engine.next()}>
-        <NextIcon size={skip} />
-      </button>
-      <button
-        type="button"
-        className={`icon-btn extra ${repeat !== "off" ? "on" : ""}`}
-        aria-label={repeat === "off" ? "Repeat: off" : repeat === "all" ? "Repeat: whole list" : "Repeat: this song"}
-        onClick={() => engine.setRepeat(repeat === "off" ? "all" : repeat === "all" ? "one" : "off")}
-      >
-        <RepeatIcon size={20} one={repeat === "one"} />
-      </button>
-    </div>
-  );
-}
-
 const FAR = 90;
 
-/** Follows a finger over the cover: sideways changes the song, down closes the player. */
+/**
+ * Follows a finger over the cover: sideways changes the song, down closes the player.
+ * Moves the elements themselves, so nothing is rendered again while a finger moves.
+ */
 function useSwipe(onClose: () => void) {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const sheet = useRef<HTMLDivElement | null>(null);
+  const cover = useRef<HTMLDivElement | null>(null);
   const start = useRef<{ x: number; y: number; way: "x" | "y" | null } | null>(null);
+  const place = (x: number, y: number) => {
+    if (cover.current) cover.current.style.transform = x ? `translateX(${x}px)` : "";
+    if (!sheet.current) return;
+    sheet.current.style.transform = y ? `translateY(${y}px)` : "";
+    sheet.current.style.transition = y ? "none" : "";
+  };
   const end = (e: React.PointerEvent) => {
     const s = start.current;
     start.current = null;
-    setAt(null);
-    if (!s?.way || e.type === "pointercancel") return;
+    if (!s?.way) return;
+    place(0, 0);
+    if (e.type === "pointercancel") return;
     const by = s.way === "x" ? e.clientX - s.x : e.clientY - s.y;
     if (s.way === "y") {
       if (by > FAR) onClose();
     } else if (by < -FAR) getEngine().next();
     else if (by > FAR) getEngine().prev();
   };
-  return {
-    at,
-    hold: {
-      onPointerDown: (e: React.PointerEvent) => {
-        if (e.button) return;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        start.current = { x: e.clientX, y: e.clientY, way: null };
-      },
-      onPointerMove: (e: React.PointerEvent) => {
-        const s = start.current;
-        if (!s) return;
-        const x = e.clientX - s.x;
-        const y = e.clientY - s.y;
-        if (!s.way && Math.hypot(x, y) > 8) s.way = Math.abs(x) > Math.abs(y) ? "x" : "y";
-        if (s.way) setAt(s.way === "x" ? { x, y: 0 } : { x: 0, y: Math.max(0, y) });
-      },
-      onPointerUp: end,
-      onPointerCancel: end,
+  const hold = {
+    ref: cover,
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      start.current = { x: e.clientX, y: e.clientY, way: null };
     },
+    onPointerMove: (e: React.PointerEvent) => {
+      const s = start.current;
+      if (!s) return;
+      const x = e.clientX - s.x;
+      const y = e.clientY - s.y;
+      if (!s.way && Math.hypot(x, y) > 8) s.way = Math.abs(x) > Math.abs(y) ? "x" : "y";
+      if (s.way === "x") place(x, 0);
+      else if (s.way === "y") place(0, Math.max(0, y));
+    },
+    onPointerUp: end,
+    onPointerCancel: end,
   };
+  return { sheet, hold };
 }
 
 type Pane = "none" | "next" | "lyrics" | "sound";
@@ -305,7 +208,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
   const [box, setBox] = useState<"add" | "tune" | "switch" | null>(null);
   const likes = useContext(LikesCtx);
   const a = useActions();
-  const { at, hold } = useSwipe(onClose);
+  const { sheet, hold } = useSwipe(onClose);
   const track = deck.track;
   if (!track) return null;
   const liked = likes.has(track.id);
@@ -313,9 +216,8 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
   const close = () => setBox(null);
 
   return (
-    <div className={`sheet ${open ? "open" : ""} ${pane !== "none" ? "pane-open" : ""}`} style={at?.y ? { transform: `translateY(${at.y}px)`, transition: "none" } : undefined} inert={!open}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img className="ambient" src={thumb(track)} alt="" aria-hidden="true" />
+    <div ref={sheet} className={`sheet ${open ? "open" : ""} ${pane !== "none" ? "pane-open" : ""}`} inert={!open}>
+      <Ambient src={thumb(track)} />
       <header className="sheet-top">
         <button type="button" className="icon-btn" aria-label="Close player" onClick={onClose}>
           <ChevronDownIcon />
@@ -331,7 +233,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
       <div className="sheet-body">
         <div className="sheet-player">
           {video ? <div id="video-spot" className="video-spot" /> : (
-            <div className="sheet-swipe" style={at?.x ? { transform: `translateX(${at.x}px)` } : undefined} {...hold}>
+            <div className="sheet-swipe" {...hold}>
               <Art key={track.id} track={track} big className="sheet-art" />
             </div>
           )}
@@ -371,7 +273,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
 
         <div className="pane">
           {shown === "lyrics" ? (
-            <DeckLyrics side={side} active={open} />
+            <Lyrics key={pane === "lyrics" ? "opened" : "beside"} side={side} on={open} />
           ) : shown === "sound" ? (
             <SoundPane track={track} side={side} settings={settings} own={sound} />
           ) : (

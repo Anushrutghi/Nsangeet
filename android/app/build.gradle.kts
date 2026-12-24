@@ -17,8 +17,8 @@ android {
         applicationId = "app.wubz.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.5.5"
+        versionCode = 11
+        versionName = "0.6.0"
         // Where updates come from. The update check builds an old version that asks the test computer instead.
         val old = project.hasProperty("oldVersion")
         if (old) { versionCode = 1; versionName = "0.0.1" }
@@ -32,6 +32,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true }
+    androidResources {
+        // The app is in English; without this it carries the libraries' labels in 80 more languages.
+        localeFilters += "en"
+        // The scripts leave half-made song lists beside the real ones. The rest is Android's own list.
+        ignoreAssetsPattern = "!*.partial:!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~"
+    }
+    packaging {
+        // Descriptions for building against libraries; the app never reads them.
+        resources.excludes += listOf("**/*.proto", "META-INF/*.version", "META-INF/**/*.kotlin_module", "kotlin/**", "DebugProbesKt.bin")
+    }
     signingConfigs {
         if (key != null) create("permanent") {
             storeFile = File(keyFolder, key.getProperty("storeFile"))
@@ -42,8 +52,10 @@ android {
     }
     buildTypes {
         release {
-            // Not shrunk: the YouTube library loads parts of itself by name.
-            isMinifyEnabled = false
+            // Leaves out all code and pictures that nothing uses. What is found by name is kept in keep.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "keep.pro")
             // Updates need the same key every time. Without it, this is a test build: don't publish it.
             signingConfig = signingConfigs.getByName(if (key != null) "permanent" else "debug")
         }

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { getEngine, useEngine } from "../lib/engine";
 import { go } from "../lib/nav";
-import { backup, clearHistory, clearSearches, DEFAULTS, restore, setSettings, type Settings, type UserData } from "../lib/userdata";
+import { backup, clearHistory, clearSearches, DEFAULTS, glassOf, REMIX_LENGTHS, restore, setSettings, type Settings, type UserData } from "../lib/userdata";
 import Logo from "./Logo";
 import Opening from "./Opening";
 import { Dialog, toast } from "./ui";
@@ -120,8 +120,6 @@ export function SpeedAmount({ value, onChange }: { value: number; onChange: (spe
     </Row>
   );
 }
-
-export const REMIX_LENGTHS = [30, 45, 60, 90];
 
 export function CrossfadeChoice({ value }: { value: number }) {
   return (
@@ -280,16 +278,16 @@ export default function SettingsScreen({ user }: { user: UserData }) {
           </div>
         </Row>
         <LogoChoice from={s.logoFrom} to={s.logoTo} />
-        <Row title="Glass" note="How see-through the bars and menus are">
+        <Row title="Glass" note="How see-through the bars and menus are. Off is the fastest">
           <Choice
             label="Glass"
-            value={s.glass}
+            value={glassOf(s)}
             options={[
               ["off", "Off"],
               ["light", "Light"],
               ["strong", "Strong"],
             ]}
-            onChange={(glass) => setSettings({ glass })}
+            onChange={(glass) => setSettings({ glass, glassPicked: true })}
           />
         </Row>
         <Row title="Text size">

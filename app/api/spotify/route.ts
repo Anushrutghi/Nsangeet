@@ -3,6 +3,7 @@
 // at most 100 songs there. No audio is read.
 //   ?url=https://open.spotify.com/playlist/…
 
+import { caller, limiter } from "../../lib/limit";
 import { spotifyLink, type Named } from "../../lib/match";
 
 export type SpotifyAnswer = { name: string; songs: Named[]; more: boolean; url: string };
@@ -16,6 +17,7 @@ type Entity = {
 
 const MAX = 100;
 const FRESH = 60_000;
+const tooMany = limiter(30);
 const cache = new Map<string, { at: number; answer: SpotifyAnswer }>();
 
 const fail = (error: string, status: number) => Response.json({ error }, { status });
@@ -27,6 +29,7 @@ export async function GET(request: Request) {
   if (!link) return fail("bad-link", 400);
   const hit = cache.get(link.url);
   if (hit && Date.now() - hit.at < FRESH) return Response.json(hit.answer);
+  if (tooMany(caller(request))) return fail("slow-down", 429);
 
   let entity: Entity | undefined;
   try {

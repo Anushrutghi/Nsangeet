@@ -6,6 +6,7 @@
 //   ?chart=…  one of YouTube's own charts, from CHARTS below
 //   &bulk      part of a playlist import: spares the key's small daily limit
 
+import { caller, limiter } from "../../lib/limit";
 import type { Video } from "../../lib/match";
 
 const KEY = process.env.YOUTUBE_API_KEY;
@@ -25,15 +26,7 @@ const CHARTS: Record<string, string> = {
 };
 
 // Enough for one person importing a playlist, not for a script draining the server.
-const LIMIT = 240;
-const seen = new Map<string, number[]>();
-function tooMany(ip: string) {
-  const now = Date.now();
-  if (seen.size > 5000) seen.clear();
-  const times = (seen.get(ip) ?? []).filter((t) => now - t < 60_000);
-  seen.set(ip, [...times, now]);
-  return times.length >= LIMIT;
-}
+const tooMany = limiter(240);
 
 const seconds = (iso = "") => {
   const m = iso.match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
@@ -191,7 +184,7 @@ export async function GET(request: Request) {
   const at = top ? `chart:${top}` : id ? `id:${id}` : `q:${q}`;
   const hit = cache.get(at);
   if (hit && Date.now() - hit.at < DAY) return answer(hit.videos, days);
-  if (tooMany(request.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "local")) return fail("slow-down", 429);
+  if (tooMany(caller(request))) return fail("slow-down", 429);
 
   try {
     let job = asking.get(at);

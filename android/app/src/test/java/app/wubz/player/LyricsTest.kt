@@ -28,7 +28,12 @@ class LyricsTest {
     @Test
     fun findsTheLineBeingSung() {
         val l = Lyrics(listOf(LyricLine(1.0, "a"), LyricLine(4.0, "b")), "", null)
-        assertEquals(listOf(-1, 0, 1), listOf(0.5, 1.0, 9.0).map(l::lineAt))
+        assertEquals(listOf(-1, 0, 0, 1, 1), listOf(0.5, 1.0, 3.8, 3.95, 9.0).map(l::lineAt))
+        assertEquals(-1, Lyrics(emptyList(), "", null).lineAt(5.0))
+        // Looks again exactly when the next line is due.
+        assertEquals(200.0, l.untilNext(0, 3.7, 1f).toDouble(), 1.0)
+        assertEquals(100.0, l.untilNext(0, 3.7, 2f).toDouble(), 1.0)
+        assertEquals(500L, l.untilNext(1, 9.0, 1f))
     }
 
     @Test
@@ -37,6 +42,8 @@ class LyricsTest {
         assertEquals(20.0, l.shift(song, 200.0), 0.01)
         assertEquals(0.0, l.shift(song, 181.0), 0.01)
         assertEquals(1.5, l.shift(song.copy(sync = "exact", lyricOffset = 1.5), 200.0), 0.01)
+        // A backup upload with a longer intro: the checked timing is not for this one.
+        assertEquals(40.0, l.shift(song.copy(sync = "exact", lyricOffset = 1.5), 220.0), 0.01)
     }
 
     @Test

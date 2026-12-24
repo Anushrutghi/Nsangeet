@@ -2,9 +2,8 @@
 // lyrics view and the Auto Remix engine.
 
 import { primaryArtist, type Track } from "./catalog";
-import { romanize } from "./romanize";
+import { shiftFor, type Line } from "./timing";
 
-export type Line = { time: number; text: string };
 export type LyricsData = {
   lines: Line[];
   plain: string;
@@ -52,7 +51,10 @@ export function fetchLyrics(track: Track): Promise<LyricsData | null> {
   if (track.duration) params.set("duration", String(track.duration));
   const p = fetch(`/api/lyrics?${params}`)
     .then(async (res) => {
-      if (!res.ok) return null;
+      if (res.status === 404) return null; // there are none
+      if (!res.ok) throw new Error(`lyrics ${res.status}`);
+      // Only songs in Nepali or Hindi letters need this.
+      const { romanize } = await import("./romanize");
       const d = (await res.json()) as {
         syncedLyrics?: string | null;
         plainLyrics?: string | null;
@@ -74,28 +76,9 @@ export function fetchLyrics(track: Track): Promise<LyricsData | null> {
 }
 
 
-/**
- * How far the lyrics must shift to line up with the video, in seconds.
- * Lyrics are timed to the studio audio; music videos often add an intro.
- * Uses the real length of the playing video (known once YouTube loads it),
- * falling back to the length the catalog audit measured.
- */
-export function lyricShift(track: Track, data: LyricsData | null, videoDuration: number): number {
-  if (track.sync === "exact") return track.lyricOffset ?? 0;
-  const video = videoDuration > 0 ? videoDuration : (track.duration ?? 0);
-  const lines = data?.lines ?? [];
-  if (!lines.length || video <= 0) return track.lyricOffset ?? 0;
-  const end = lines[lines.length - 1].time;
-  const rec = data?.recordDuration;
-  if (rec && rec >= end) {
-    // Video longer by a few seconds up to ~75s: that extra is an intro.
-    const diff = video - rec;
-    return diff > 2 && diff <= 75 ? Math.round(diff * 10) / 10 : 0;
-  }
-  // No record length: only shift when the video clearly runs past the words.
-  const gap = video - end;
-  return gap >= 30 ? Math.max(0, Math.min(180, gap - 5)) : 0;
-}
+/** Seconds the lyrics must shift by to line up with the video that plays. */
+export const lyricShift = (track: Track, data: LyricsData | null, videoDuration: number) =>
+  shiftFor(track, data?.lines ?? [], data?.recordDuration ?? null, videoDuration);
 
 /**
  * The part of a song Auto Remix plays, in video time. `hook` is the moment the

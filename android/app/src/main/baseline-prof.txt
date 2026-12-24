@@ -1,0 +1,2 @@
+HSPLapp/wubz/player/**->**(**)**
+Lapp/wubz/player/**;
