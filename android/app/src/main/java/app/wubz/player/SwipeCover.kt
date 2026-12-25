@@ -10,19 +10,18 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,7 +31,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.sign
 import kotlinx.coroutines.CoroutineStart
@@ -78,9 +76,9 @@ fun swipeWay(far: Float, speed: Float, hasBefore: Boolean, hasAfter: Boolean): I
     else -> 0
 }
 
-/** The cover, or the video; swipe it to change songs. */
+/** The cover, or the [video] when it is on; swipe it to change songs. [full]: the video fills the screen instead. */
 @Composable
-fun SwipeCover(model: AppModel, song: Song, cover: Modifier, video: Boolean) = BoxWithConstraints(
+fun SwipeCover(model: AppModel, song: Song, cover: Modifier, video: VideoState?, full: Boolean, onFull: () -> Unit) = BoxWithConstraints(
     Modifier.fillMaxSize().semantics { contentDescription = "Swipe to change songs" }, Alignment.Center,
 ) {
     val side = minOf(maxWidth, maxHeight, 460.dp)
@@ -101,8 +99,7 @@ fun SwipeCover(model: AppModel, song: Song, cover: Modifier, video: Boolean) = B
             row.look.animateTo(center.toFloat(), SETTLE)
         } else row.look.snapTo(center.toFloat())
     }
-    var ready by remember { mutableStateOf<String?>(null) }
-    val seen = video && ready == song.id
+    val seen = video?.ready == song.id
     val showing by animateFloatAsState(if (seen) 1f else 0f, tween(if (seen) 220 else 0), label = "video")
     Box(
         Modifier.fillMaxSize().draggable(
@@ -147,17 +144,18 @@ fun SwipeCover(model: AppModel, song: Song, cover: Modifier, video: Boolean) = B
                 )
             }
         }
-        if (video) {
-            var failed by remember { mutableStateOf<String?>(null) }
-            Box(Modifier.graphicsLayer {
-                translationX = (center - row.look.value) * step
-                alpha = showing
-            }) { VideoPane(model, song, after, onReady = { ready = it }, onFail = { failed = it }) }
-            if (!seen) Text(
-                if (failed == song.id) "No video for this song right now" else "Loading the video…",
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f)).padding(14.dp, 7.dp),
-                Color.White, fontSize = 13.sp,
-            )
+        if (video != null) {
+            Box(
+                Modifier.graphicsLayer { translationX = (center - row.look.value) * step }
+                    .fillMaxWidth().aspectRatio(video.shape.coerceIn(0.6f, 2.4f)).clip(Wubz.Corner),
+            ) {
+                // On the whole screen it is drawn there instead.
+                if (!full) VideoSurface(video, Modifier.fillMaxSize().graphicsLayer { alpha = showing })
+                Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))) {
+                    IconAction(Icons.Full, "Full screen", Color.White, onClick = onFull)
+                }
+            }
+            if (!seen) VideoNote(video, song, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp))
         }
     }
 }

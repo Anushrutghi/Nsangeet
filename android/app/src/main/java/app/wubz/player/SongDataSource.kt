@@ -81,9 +81,34 @@ class SongCache private constructor(private val context: Context) {
         pins.clear()
     }
 
+    private val fitting get() = if (network.isActiveNetworkMetered) settings.mobileQuality else settings.wifiQuality
+
+    /** How sharp a video may be. Off Wi-Fi it is kept small, and weak phones can't keep up with the largest. */
+    val videoQuality get() = when {
+        network.isActiveNetworkMetered -> if (settings.mobileQuality == Quality.Best) Quality.Normal else Quality.Low
+        weak -> Quality.Low
+        else -> settings.wifiQuality
+    }
+    private val weak by lazy { isWeak(context) }
+
+    /** Which upload the sound of these came from: the first that could be played. */
+    fun upload(videoIds: String) = pins.get(SongSource.key(videoIds, fitting))?.videoId
+
+    /** Loads the start of a song, so that it begins without a wait. Blocks. */
+    fun warm(videoIds: String) {
+        val source = factory.createDataSource()
+        try {
+            source.open(DataSpec.Builder().setUri("wubz://song/$videoIds").setLength(256 * 1024L).build())
+            val room = ByteArray(16 * 1024)
+            while (source.read(room, 0, room.size) != C.RESULT_END_OF_INPUT) Unit
+        } finally {
+            source.close()
+        }
+    }
+
     /** The player makes one source per song it loads, so a song never changes quality halfway. */
     val factory = DataSource.Factory {
-        val quality = if (network.isActiveNetworkMetered) settings.mobileQuality else settings.wifiQuality
+        val quality = fitting
         CacheDataSource.Factory()
             .setCache(cache)
             .setCacheKeyFactory { SongSource.key(it.uri.lastPathSegment.orEmpty(), quality) }

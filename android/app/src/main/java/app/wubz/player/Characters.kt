@@ -73,6 +73,7 @@ internal class Tape(private val rate: Int) {
     private val lines = Array(2) { Late(rate / 60) }
     private val top = Biquad(rate)
     private val warm = Biquad(rate)
+    private val mud = Biquad(rate)
     private val noise = Noise(9173)
     private val loud = Loud(rate)
     private var slow = 0.0
@@ -90,12 +91,13 @@ internal class Tape(private val rate: Int) {
         depth = goal
         if (goal != set) {
             set = goal
-            top.lowpass(17000 * (5200.0 / 17000).pow(goal), 0.65)
-            warm.peak(210.0, 0.7, 2.5 * goal)
+            top.lowpass(17000 * (7200.0 / 17000).pow(goal), 0.65)
+            warm.peak(130.0, 0.8, 2.5 * goal)
+            mud.peak(380.0, 0.9, -2.0 * goal)
         }
         val drive = 1 + 1.1 * goal
-        // Up to 12 cents of slow drift, and a fine flutter.
-        fun wait(amount: Double) = amount * rate / 1000 * (4.0 + 2.0 * sin(slow) + 0.5 * sin(slow * 2.7) + 0.035 * sin(fast)) + 1
+        // Up to 8 cents of slow drift, and a fine flutter.
+        fun wait(amount: Double) = amount * rate / 1000 * (3.0 + 1.35 * sin(slow) + 0.3 * sin(slow * 2.7) + 0.025 * sin(fast)) + 1
         var wait = wait(before)
         slow += 2 * PI * 0.55 * n / rate
         fast += 2 * PI * 6.3 * n / rate
@@ -111,30 +113,31 @@ internal class Tape(private val rate: Int) {
             val b = lines[1].get(wait)
             val here = loud.hear((a + b) / 2) * amount
             hiss += (noise.next() - hiss) * 0.4
-            // About five small ticks a second, some louder than others.
+            // About three small ticks a second, some louder than others.
             val chance = abs(noise.next())
-            if (chance < 5.0 / rate) {
+            if (chance < 3.0 / rate) {
                 val v = noise.next()
-                tick = v * abs(v) * 0.11
+                tick = v * abs(v) * 0.07
                 tickSide = noise.next()
             }
             tick *= 0.80
             val lift = 1 + 0.25 * amount
-            l[k] = tanh(a * drive) / drive * lift + here * (hiss * 0.0045 + tick * (1 + tickSide * 0.6))
-            r[k] = tanh(b * drive) / drive * lift + here * (hiss * 0.0045 + tick * (1 - tickSide * 0.6))
+            l[k] = tanh(a * drive) / drive * lift + here * (hiss * 0.0028 + tick * (1 + tickSide * 0.6))
+            r[k] = tanh(b * drive) / drive * lift + here * (hiss * 0.0028 + tick * (1 - tickSide * 0.6))
         }
         if (slow > 2 * PI * 1000) slow -= 2 * PI * 1000
         if (fast > 2 * PI) fast -= 2 * PI
         for (ch in 0..1) {
             top.run(if (ch == 0) l else r, n, ch)
             warm.run(if (ch == 0) l else r, n, ch)
+            mud.run(if (ch == 0) l else r, n, ch)
         }
         edge.after(l, r, n, from, step)
     }
 
     fun clear() {
         for (x in lines) x.clear()
-        top.clear(); warm.clear(); loud.clear()
+        top.clear(); warm.clear(); mud.clear(); loud.clear()
         tick = 0.0
         depth = 0.0
         edge.clear()
@@ -143,8 +146,8 @@ internal class Tape(private val rate: Int) {
 
 /** A small old radio: one tinny speaker, driven too hard, with a little static. */
 internal class OldRadio(private val rate: Int) {
-    private val floors = List(2) { Biquad(rate).highpass(420.0) }
-    private val tops = List(2) { Biquad(rate).lowpass(3300.0) }
+    private val floors = List(2) { Biquad(rate).highpass(330.0) }
+    private val tops = List(2) { Biquad(rate).lowpass(3900.0) }
     private val nose = Biquad(rate).peak(1500.0, 1.1, 5.0)
     private val noise = Noise(4421)
     private val loud = Loud(rate)
@@ -162,7 +165,7 @@ internal class OldRadio(private val rate: Int) {
             val here = loud.hear((l[k] + r[k]) / 2)
             static += (noise.next() - static) * 0.6
             // Bent more on one side than on the other, as a tired tube does.
-            val x = one[k] * 3.2
+            val x = one[k] * 2.7
             one[k] = (tanh(x + 0.18) - 0.1781) * 0.72 + static * here * hum
         }
         if (sway > 2 * PI * 1000) sway -= 2 * PI * 1000
@@ -194,7 +197,7 @@ internal class Water(private val rate: Int) {
         val goal = edge.before(l, r, n, from + step * n)
         depth = goal
         val open = sin(wave) * 0.75 + sin(wave * 2.3) * 0.25 // -1 to 1
-        val hz = 16000 * (520.0 / 16000).pow(goal) * 2.0.pow(0.8 * open * goal)
+        val hz = 16000 * (680.0 / 16000).pow(goal) * 2.0.pow(0.8 * open * goal)
         tops[0].lowpass(hz, 0.6)
         tops[1].lowpass(hz, 0.95)
         // The sides waver against each other, so the sound floats.

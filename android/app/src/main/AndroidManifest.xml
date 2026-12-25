@@ -19,7 +19,7 @@
 
         <activity
             android:name=".WubzActivity"
-            android:configChanges="uiMode"
+            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="false"
             android:launchMode="singleTask" />
 

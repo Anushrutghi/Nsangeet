@@ -51,17 +51,17 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.abs
 
-private val EQ_PRESETS = listOf(
+internal val EQ_PRESETS = listOf(
     listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f) to "Flat",
-    listOf(5f, 5f, 4f, 2f, 0f, 0f, 2f, 3f, 4f, 4f) to "Rock",
-    listOf(-1f, 0f, 2f, 4f, 4f, 3f, 1f, 0f, -1f, -1f) to "Pop",
-    listOf(-2f, -1f, 0f, 2f, 4f, 4f, 4f, 3f, 1f, 0f) to "Vocal",
-    listOf(6f, 6f, 5f, 3f, 0f, 0f, 1f, 0f, 1f, 2f) to "Hip-hop",
-    listOf(6f, 5f, 3f, 0f, -2f, 1f, 1f, 3f, 5f, 6f) to "Electronic",
-    listOf(3f, 3f, 2f, 1f, 1f, 1f, 2f, 3f, 3f, 2f) to "Acoustic",
-    listOf(9f, 8f, 6f, 3f, 0f, 0f, 0f, 0f, 0f, 0f) to "Deep bass",
-    listOf(0f, 0f, 0f, 0f, 0f, 1f, 2f, 4f, 5f, 6f) to "Bright",
-    listOf(-4f, -3f, -1f, 1f, 3f, 3f, 2f, 0f, -2f, -4f) to "Late night",
+    listOf(4f, 5f, 3f, 0f, -2f, -1f, 1f, 3f, 4f, 4f) to "Rock",
+    listOf(-1f, 2f, 3f, 1f, -1f, 1f, 2f, 3f, 3f, 2f) to "Pop",
+    listOf(-4f, -3f, -2f, -1f, 1f, 3f, 5f, 4f, 1f, 0f) to "Vocal",
+    listOf(6f, 7f, 5f, 1f, -2f, -1f, 1f, 1f, 2f, 3f) to "Hip-hop",
+    listOf(7f, 6f, 3f, -1f, -3f, -1f, 1f, 3f, 5f, 6f) to "Electronic",
+    listOf(-1f, 1f, 3f, 2f, 0f, 0f, 1f, 3f, 4f, 3f) to "Acoustic",
+    listOf(9f, 9f, 6f, 1f, -2f, -1f, 0f, 0f, 0f, 0f) to "Deep bass",
+    listOf(-2f, -2f, -1f, -1f, -1f, 0f, 3f, 5f, 6f, 6f) to "Bright",
+    listOf(-7f, -5f, -2f, 0f, 2f, 3f, 2f, 0f, -3f, -5f) to "Late night",
 )
 
 /** Everything about the sound. With a [model] it also has the parts about the playing song. */

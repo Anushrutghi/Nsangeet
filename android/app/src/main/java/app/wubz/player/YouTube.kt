@@ -15,6 +15,7 @@ import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.VideoStream
 
 /** One page of search results and how to get the next; [next] is null on the last page. */
 class Results(val songs: List<Song>, val next: Any?)
@@ -47,7 +48,7 @@ object YouTube : SearchSource {
 
     /** A direct audio link for a video. */
     fun audioUrl(videoId: String, quality: Quality): String {
-        val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
+        val info = info(videoId, "sound")
         val streams = info.audioStreams.filter {
             it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
         }
@@ -60,21 +61,62 @@ object YouTube : SearchSource {
         return pick.content
     }
 
-    /** A link to the picture of a video, without sound: the song itself keeps playing beside it. */
-    fun videoUrl(videoId: String): String {
-        val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
-        val streams = (info.videoOnlyStreams + info.videoStreams).filter {
-            it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format == MediaFormat.MPEG_4
+    private class Answer(val info: StreamInfo, val at: Long = System.currentTimeMillis(), val used: MutableSet<String> = mutableSetOf())
+    private val answers = object : LinkedHashMap<String, Answer>() {
+        override fun removeEldestEntry(eldest: Map.Entry<String, Answer>) = size > 12
+    }
+
+    /**
+     * What YouTube says about a video. One answer serves its sound, its picture and the look for a clip, because YouTube blocks who asks
+     * too often. But whoever asks again for the same [use] got a link that failed, and needs a new answer.
+     */
+    private fun info(id: String, use: String): StreamInfo {
+        synchronized(answers) {
+            answers[id]?.let { if (System.currentTimeMillis() - it.at < 600_000 && it.used.add(use)) return it.info }
         }
-        val small = streams.filter { it.height in 1..480 }.ifEmpty { streams }
-        val pick = small.filter { it.codec.orEmpty().startsWith("avc") }.ifEmpty { small }.maxByOrNull { it.height }
-            ?: throw IOException("No video in $videoId")
+        val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$id")
+        synchronized(answers) { answers[id] = Answer(info).also { it.used += use } }
+        return info
+    }
+
+    /** Every phone can show these. */
+    private fun pictures(info: StreamInfo) = (info.videoOnlyStreams + info.videoStreams)
+        .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format == MediaFormat.MPEG_4 }
+        .let { all -> all.filter { it.codec.orEmpty().startsWith("avc") }.ifEmpty { all } }
+
+    /** A link to the picture of a video, without sound: the song itself keeps playing beside it. */
+    fun videoUrl(videoId: String, quality: Quality): String {
+        val most = when (quality) { Quality.Low -> 480; Quality.Normal -> 720; Quality.Best -> 1080 }
+        val streams = pictures(info(videoId, "picture"))
+        // Tall videos count by their width.
+        fun lines(s: VideoStream) = if (s.width > 0) minOf(s.width, s.height) else s.height
+        val pick = streams.filter { lines(it) in 1..most }.maxByOrNull(::lines) ?: streams.minByOrNull(::lines) ?: throw IOException("No video in $videoId")
         return pick.content
+    }
+
+    /** True for a video that is only a cover: made by YouTube from an album, or with next to nothing in its file. */
+    fun isStill(videoId: String): Boolean {
+        val info = info(videoId, "still")
+        if (info.uploaderName.orEmpty().endsWith(TOPIC)) return true
+        val size = pictures(info).filter { it.height in 1..480 }.maxByOrNull { it.height }?.itagItem?.contentLength ?: return false
+        return size > 0 && info.duration > 0 && size * 8 / info.duration < 45_000
+    }
+
+    /** The music videos of songs. */
+    val clips = Clips(::uploads, ::isStill)
+
+    private fun uploads(query: String): List<Upload> {
+        val search = ServiceList.YouTube.getSearchExtractor(query, listOf(Kind.Videos.filter), "")
+        search.fetchPage()
+        return search.initialPage.items.filterIsInstance<StreamInfoItem>().mapNotNull {
+            val id = runCatching { ServiceList.YouTube.streamLHFactory.getId(it.url) }.getOrNull() ?: return@mapNotNull null
+            Upload(id, it.name, it.uploaderName.orEmpty(), it.duration.toInt().coerceAtLeast(0), it.viewCount, it.isUploaderVerified)
+        }
     }
 
     /** The song in a pasted YouTube link. */
     fun video(id: String): Song {
-        val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$id")
+        val info = info(id, "song")
         val (title, artist) = tidyTitle(info.name, info.uploaderName.orEmpty())
         return Song("yt-$id", title, artist, "", listOf(id), info.duration.toInt().coerceAtLeast(0))
     }
