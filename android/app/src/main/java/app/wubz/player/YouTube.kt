@@ -48,7 +48,7 @@ object YouTube : SearchSource {
 
     /** A direct audio link for a video. */
     fun audioUrl(videoId: String, quality: Quality): String {
-        val info = info(videoId)
+        val info = info(videoId, "sound")
         val streams = info.audioStreams.filter {
             it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
         }
@@ -61,7 +61,23 @@ object YouTube : SearchSource {
         return pick.content
     }
 
-    private fun info(id: String) = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$id")
+    private class Answer(val info: StreamInfo, val at: Long = System.currentTimeMillis(), val used: MutableSet<String> = mutableSetOf())
+    private val answers = object : LinkedHashMap<String, Answer>() {
+        override fun removeEldestEntry(eldest: Map.Entry<String, Answer>) = size > 12
+    }
+
+    /**
+     * What YouTube says about a video. One answer serves its sound, its picture and the look for a clip, because YouTube blocks who asks
+     * too often. But whoever asks again for the same [use] got a link that failed, and needs a new answer.
+     */
+    private fun info(id: String, use: String): StreamInfo {
+        synchronized(answers) {
+            answers[id]?.let { if (System.currentTimeMillis() - it.at < 600_000 && it.used.add(use)) return it.info }
+        }
+        val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$id")
+        synchronized(answers) { answers[id] = Answer(info).also { it.used += use } }
+        return info
+    }
 
     /** Every phone can show these. */
     private fun pictures(info: StreamInfo) = (info.videoOnlyStreams + info.videoStreams)
@@ -71,7 +87,7 @@ object YouTube : SearchSource {
     /** A link to the picture of a video, without sound: the song itself keeps playing beside it. */
     fun videoUrl(videoId: String, quality: Quality): String {
         val most = when (quality) { Quality.Low -> 480; Quality.Normal -> 720; Quality.Best -> 1080 }
-        val streams = pictures(info(videoId))
+        val streams = pictures(info(videoId, "picture"))
         // Tall videos count by their width.
         fun lines(s: VideoStream) = if (s.width > 0) minOf(s.width, s.height) else s.height
         val pick = streams.filter { lines(it) in 1..most }.maxByOrNull(::lines) ?: streams.minByOrNull(::lines) ?: throw IOException("No video in $videoId")
@@ -80,7 +96,7 @@ object YouTube : SearchSource {
 
     /** True for a video that is only a cover: made by YouTube from an album, or with next to nothing in its file. */
     fun isStill(videoId: String): Boolean {
-        val info = info(videoId)
+        val info = info(videoId, "still")
         if (info.uploaderName.orEmpty().endsWith(TOPIC)) return true
         val size = pictures(info).filter { it.height in 1..480 }.maxByOrNull { it.height }?.itagItem?.contentLength ?: return false
         return size > 0 && info.duration > 0 && size * 8 / info.duration < 45_000
@@ -100,7 +116,7 @@ object YouTube : SearchSource {
 
     /** The song in a pasted YouTube link. */
     fun video(id: String): Song {
-        val info = info(id)
+        val info = info(id, "song")
         val (title, artist) = tidyTitle(info.name, info.uploaderName.orEmpty())
         return Song("yt-$id", title, artist, "", listOf(id), info.duration.toInt().coerceAtLeast(0))
     }
