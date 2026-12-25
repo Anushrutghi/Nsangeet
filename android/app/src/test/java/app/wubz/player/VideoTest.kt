@@ -20,7 +20,7 @@ class VideoTest {
      * Plays a song and its video for a minute: the video starts [late], needs [load] ms for every jump, and runs [drift] too fast.
      * Gives how far off it is every 100 ms.
      */
-    private fun watch(late: Long, load: Int, drift: Double = 0.0, seekAt: Int = -1, speed: Double = 1.0): List<Long> {
+    private fun watch(late: Long, load: Int, drift: Double = 0.0, seekAt: Int = -1, speed: Double = 1.0, steps: Int = 1): List<Long> {
         val f = Follower()
         var sound = 60_000.0
         var picture = sound - late
@@ -32,7 +32,9 @@ class VideoTest {
             if (now >= ready) {
                 // The two clocks are read at slightly different moments.
                 val noise = (i * 37 % 13) - 6
-                when (val s = f.step((picture - sound).toLong() + noise, now)) {
+                // Some phones only tell the place of the sound every few hundred milliseconds.
+                val told = sound - 100 * speed * ((i % steps) - (steps - 1) / 2.0)
+                when (val s = f.step((picture - told).toLong() + noise, now)) {
                     is Follower.Step.Jump -> { picture = sound + (s.ahead + 100) * speed; ready = (now + load).toInt() }
                     is Follower.Step.Go -> picture += 100 * speed * s.by * (1 + drift)
                     Follower.Step.Wait -> Unit
@@ -51,6 +53,7 @@ class VideoTest {
             val worst = off.drop(150).maxOf { abs(it) }
             assertTrue("$worst ms off, from $late with $load at $speed", worst <= 45)
         }
+        for (late in listOf(0L, 600L, -500L)) assertTrue(watch(late, 400, steps = 3).drop(150).maxOf { abs(it) } <= 60)
         // After moving to another place in the song it is back within a few seconds.
         val moved = watch(0, 500, seekAt = 200)
         assertTrue(moved.drop(270).maxOf { abs(it) } <= 45)

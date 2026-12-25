@@ -29,6 +29,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -55,9 +56,21 @@ class Follower {
     private var landing = false
     private var jumped = -10_000L
     private var fixing = false
+    private val lately = ArrayDeque<Double>()
+    private var by = 1f
+    private var last = 0L
 
     /** [off]: how far the picture is ahead of the sound, in milliseconds; below 0 it is late. [now] is any clock in milliseconds. */
     fun step(off: Long, now: Long): Step {
+        // Many phones tell the place of the sound in steps of up to a quarter of a second. Over the last second that evens out,
+        // when what was corrected since each reading is counted in.
+        val moved = (by - 1.0) * (now - last)
+        last = now
+        for (i in lately.indices) lately[i] += moved
+        if (lately.isNotEmpty() && abs(off - lately.average()) > 400) lately.clear()
+        lately += off.toDouble()
+        if (lately.size > 12) lately.removeFirst()
+        val usual = lately.average()
         if (landing) {
             landing = false
             // What was missing this time is added to the next jump.
@@ -67,11 +80,19 @@ class Follower {
         if ((off < -900 || off > 2500) && now - jumped > 3000) {
             jumped = now
             landing = true
+            lately.clear()
+            by = 1f
             return Step.Jump(ahead.toLong())
         }
-        if (off > 120) return Step.Wait
-        if (abs(off) > 25) fixing = true else if (abs(off) < 10) fixing = false
-        return Step.Go(if (fixing) 1 - (off / 600f).coerceIn(-0.25f, 0.25f) else 1f)
+        if (off > 150 && usual > 150) {
+            lately.clear()
+            by = 1f
+            return Step.Wait
+        }
+        if (abs(usual) > 25) fixing = true else if (abs(usual) < 8) fixing = false
+        // In steps of two hundredths: every change of speed is a little work for the player.
+        by = if (fixing) 1 - ((usual / 1000).coerceIn(-0.25, 0.25) * 50).roundToInt() / 50f else 1f
+        return Step.Go(by)
     }
 
     /** Another video. How far ahead to begin, as it takes longer to load than a place in one that is there. */
@@ -79,6 +100,8 @@ class Follower {
         jumped = now
         landing = false
         fixing = false
+        lately.clear()
+        by = 1f
         return FIRST
     }
 
