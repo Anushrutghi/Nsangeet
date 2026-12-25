@@ -17,8 +17,8 @@ android {
         applicationId = "app.wubz.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.6.2"
+        versionCode = 14
+        versionName = "0.6.3"
         // Where updates come from. The update check builds an old version that asks the test computer instead.
         val old = project.hasProperty("oldVersion")
         if (old) { versionCode = 1; versionName = "0.0.1" }

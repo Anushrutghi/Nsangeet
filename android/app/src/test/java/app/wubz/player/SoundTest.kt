@@ -41,6 +41,45 @@ class SoundTest {
         assertEquals(1.0, loudness(shaped(tone(60.0), fx)) / loudness(tone(60.0)), 0.05)
     }
 
+    /** What the sliders say must be what is heard, also when many of them are up. */
+    @Test
+    fun equalizerSoundsAsItIsDrawn() {
+        for (hz in listOf(44100, 48000)) {
+            val curve = Curve(hz)
+            for ((eq, name) in EQ_PRESETS + (List(10) { 12f } to "all up") + (List(10) { -12f } to "all down")) {
+                val filters = curve.solve(eq).mapIndexed { i, db -> Biquad(hz).apply { Curve.shape(this, i, db) } }
+                fun heard(at: Double) = filters.sumOf { 10 * kotlin.math.log10(it.power(at)) }
+                for (i in eq.indices) {
+                    assertEquals("$name at ${Fx.BANDS[i]}", eq[i].toDouble(), heard(Fx.BANDS[i].toDouble()), 1.0)
+                    if (i < 9) assertEquals("$name above ${Fx.BANDS[i]}", (eq[i] + eq[i + 1]) / 2.0, heard(Fx.BANDS[i] * sqrt(2.0)), 2.0)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun bassLeavesVoicesAlone() {
+        val deep = EQ_PRESETS.first { it.second == "Deep bass" }.first
+        for (fx in listOf(Fx(bass = 9f), Fx(bass = 12f), Fx(eq = deep))) {
+            // The preset itself takes a decibel off here.
+            val wanted = if (fx.bass > 0) 0.0 else -1.0
+            val change = 20 * kotlin.math.log10(loudness(shaped(tone(1000.0), fx)) / loudness(tone(1000.0)))
+            assertTrue("$fx $change", change - wanted > -2 && change - wanted < 0.5)
+        }
+        // Much too much bass under a voice: the bass gives way, and the voice stays.
+        val both = tone(60.0, 0.6, 3.0).also { val v = tone(1500.0, 0.15, 3.0); for (i in it.indices) it[i] = (it[i] + v[i]).toShort() }
+        fun voice(p: ShortArray): Double {
+            var a = 0.0
+            var b = 0.0
+            for (i in rate * 2 until rate * 4 step 2) {
+                a += p[i] * sin(2 * PI * 1500 * (i / 2) / rate)
+                b += p[i] * cos(2 * PI * 1500 * (i / 2) / rate)
+            }
+            return sqrt(a * a + b * b)
+        }
+        assertTrue("${voice(shaped(both, Fx(bass = 12f))) / voice(both)}", voice(shaped(both, Fx(bass = 12f))) > voice(both) * 0.6)
+    }
+
     @Test
     fun boostsNeverClip() {
         val out = shaped(tone(60.0, 0.98), Fx(bass = 12f, eq = List(10) { 12f }, reverb = 1f, spin = 1f, voice = 0.5f, wide = 1f))
@@ -232,6 +271,11 @@ class SoundTest {
         val out = shaped(pcm, Fx(reverb = 0.8f))
         assertTrue(loudness(out.copyOfRange(rate + 2000, rate + 12000), 0) > 0.005)
         assertTrue(loudness(out.copyOfRange(out.size - rate, out.size), 0) < 0.001)
+        // The nearest wall answers within 25 ms.
+        val quiet = rate / 4 * 2
+        val clap = ShortArray(rate * 2) { if (it / 2 in 11025..11035) 20000 else 0 }
+        val hall = shaped(clap, Fx(reverb = 0.8f))
+        assertTrue(loudness(hall.copyOfRange(quiet + rate * 14 / 1000 * 2, quiet + rate * 26 / 1000 * 2), 0) > 0.002)
     }
 
     @Test
@@ -240,6 +284,9 @@ class SoundTest {
         fun ear(second: Double, ch: Int) = loudness(out.copyOfRange((second * rate).toInt() * 2, ((second + 0.5) * rate).toInt() * 2), 0, 2, ch)
         assertTrue(ear(2.3, 1) > ear(2.3, 0) * 1.8)
         assertTrue(ear(7.3, 0) > ear(7.3, 1) * 1.8)
+        // Bass stays in the middle.
+        val bass = shaped(tone(80.0, 0.3, 4.0), Fx(spin = 1f)).let { it.copyOfRange(rate * 4, rate * 5) }
+        assertEquals(1.0, loudness(bass, 0, 2, 0) / loudness(bass, 0, 2, 1), 0.3)
     }
 
     @Test

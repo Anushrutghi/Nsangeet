@@ -52,7 +52,10 @@ echo "screen on:  $(state)"
 # On the Remix tab only the small player shows the song, so this opens the big one.
 tap Remix
 tap "Komal Tyo Timro"; shot player
-tap "Show video" 12; shot video
+tap "Show video" 15; shot video
+tap "Full screen" 5; shot fullscreen
+adb shell dumpsys window displays | grep -m1 -o 'cur=[0-9x]*'
+adb shell input keyevent KEYCODE_BACK; sleep 3
 tap "Show video"
 tap Sound; shot sound
 tap Lyrics 6; shot lyrics

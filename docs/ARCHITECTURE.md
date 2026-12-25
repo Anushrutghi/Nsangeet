@@ -63,13 +63,21 @@ Kotlin, Jetpack Compose and Media3. `PlaybackService.kt` is the player and runs 
 the screen. `FxProcessor.kt` puts the sound together: `Dsp.kt` has the equalizer and limiter, `VoiceRemover.kt` karaoke,
 `Places.kt` 8D and the concert hall, `Characters.kt` lo-fi, radio and under water, and `Tempo.kt` speed and pitch.
 `Settings.kt` keeps one sound for every song plus the songs that have their own.
-`Video.kt` shows a song's video without sound, next to the audio from the service.
+`Video.kt` shows a song's video without sound, next to the audio from the service, and `FullScreen.kt` puts it on the whole screen.
 `Logo.kt` draws the logo and switches the home screen icon: the manifest has one entry for each ready color.
 Backups (`Store.kt`, `lib/userdata.ts`) have one format, so they move between the app and the website.
 `Device.kt` asks for the screen's fastest refresh rate and spots weak phones, where glass starts off.
 
-Effects fade in over about 30 ms, on blocks of 32 sounds, so changes never click. `Levels` only measures while
+Effects fade in over about 30 ms, on blocks of 32 sounds, so changes never click. Equalizer bands overlap, so
+`Curve` works out filter strengths that together give what the sliders show. `BassGuard` turns down only the bass when it
+gets too strong, before the limiter would turn down the whole song. Saved sounds have a `version`: when a preset or effect
+is changed, keep its old values in `Settings.kt`, so that songs saved with it move on to the new one. `Levels` only measures while
 moving bars are on screen. The voice remover takes out what both ears share, except the bass and drums; a singer who isn't in the middle stays.
+
+The sound always leads. `Follower` runs the picture a little faster or slower to stay with it, and jumps only when it is far off.
+The picture comes from the upload that the sound was loaded from (`Extras.picture`), never just the first ID. About half of all songs are
+uploads that only show an album cover. While videos are on, `Clips.kt` finds their music videos and `PlaybackService` plays the song
+from there, sound and all, because two uploads of one song never line up. The queue, history and likes keep the song's own upload.
 
 `SwipeCover.kt` keeps the covers in one endless row. A cover never changes its place, so an animation goes on
 through any number of song changes. Objects in a static `CompositionLocal` must be remembered: a new one builds

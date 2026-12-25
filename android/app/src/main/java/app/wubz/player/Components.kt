@@ -264,14 +264,14 @@ fun Field(
 /** The website's slider: a thin line and a round handle. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Line(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>, label: String, modifier: Modifier = Modifier, onDone: (() -> Unit)? = null) {
+fun Line(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>, label: String, modifier: Modifier = Modifier, ink: Color = Wubz.Highlight, rest: Color = Wubz.Line, onDone: (() -> Unit)? = null) {
     val part = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
     Slider(
         value, onChange, modifier.semantics { contentDescription = label }, onValueChangeFinished = onDone, valueRange = range,
-        thumb = { Box(Modifier.size(16.dp).background(if (Wubz.palette.dark) Color.White else Wubz.Highlight, CircleShape)) },
+        thumb = { Box(Modifier.size(16.dp).background(if (Wubz.palette.dark) Color.White else ink, CircleShape)) },
         track = {
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Wubz.Line)) {
-                Box(Modifier.fillMaxWidth(part).fillMaxHeight().background(Wubz.Highlight))
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(rest)) {
+                Box(Modifier.fillMaxWidth(part).fillMaxHeight().background(ink))
             }
         },
     )

@@ -111,6 +111,8 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Mo
         // Takes every touch, so nothing behind it is pressed.
         container.fillMaxSize().background(Wubz.Background).pointerInput(Unit) { detectTapGestures {} },
     ) {
+    var full by rememberSaveable { mutableStateOf(false) }
+    val watched = if (video) rememberVideo(model, song, shown = pane == Pane.Cover) else null
     Ambient(song, model.settings.motion)
     // Pull the player down to close it.
     val far = with(LocalDensity.current) { 110.dp.toPx() }
@@ -133,7 +135,7 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Mo
             Box(Modifier.weight(1f).padding(horizontal = 8.dp), Alignment.Center) {
                 Pill(model.from, icon = Icons.Queue, small = true) { actions.sheet { Switcher(model) } }
             }
-            IconAction(Icons.Video, "Show video", if (video) Wubz.AccentText else Wubz.Dim) { video = !video; pane = Pane.Cover }
+            IconAction(Icons.Video, "Show video", if (video) Wubz.AccentText else Wubz.Dim) { video = !video; full = false; pane = Pane.Cover }
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (pane == Pane.Cover || pane == Pane.Lyrics) 24.dp else 8.dp), Alignment.Center) {
             AnimatedContent(
@@ -143,7 +145,7 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Mo
                     else EnterTransition.None togetherWith ExitTransition.None
                 },
             ) { shown -> Box(Modifier.fillMaxSize(), Alignment.Center) { when (shown) {
-                Pane.Cover -> SwipeCover(model, song, cover, video)
+                Pane.Cover -> SwipeCover(model, song, cover, watched, full) { full = true }
                 Pane.Sound -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { SoundPanel(model.settings, model) }
                 Pane.UpNext -> {
                     val list = rememberLazyListState()
@@ -196,6 +198,7 @@ fun PlayerScreen(model: AppModel, liked: Boolean, cover: Modifier, container: Mo
             }
         }
     }
+    if (full && watched != null) FullScreen(model, watched, song) { full = false }
     }
 }
 
@@ -219,11 +222,10 @@ private fun PlayButton(model: AppModel) {
 
 /** To the next song, or back: [way] is 1 or -1. Its arrow leaps the way the songs go. */
 @Composable
-fun SkipButton(way: Int, plain: Boolean = false, onClick: () -> Unit) {
+fun SkipButton(way: Int, plain: Boolean = false, ink: Color = Wubz.Text, onClick: () -> Unit) {
     val touch = remember { MutableInteractionSource() }
     val leap = remember { Animatable(0f) }
     val moves = rememberCoroutineScope()
-    val ink = Wubz.Text
     Box(
         Modifier.springy(touch).size(if (plain) 46.dp else 52.dp).clip(CircleShape).background(if (plain) Color.Transparent else ink.copy(alpha = 0.1f))
             .clickable(touch, ripple(), onClickLabel = null, role = Role.Button) {
@@ -278,18 +280,18 @@ private fun Switcher(model: AppModel) {
 }
 
 @Composable
-private fun SeekBar(model: AppModel) {
+fun SeekBar(model: AppModel, dim: Color = Wubz.Dim, ink: Color = Wubz.Highlight, rest: Color = Wubz.Line, onTouch: () -> Unit = {}) {
     val position = rememberPosition(model)
     val duration = model.duration().coerceAtLeast(1.0)
     var drag by remember { mutableStateOf<Float?>(null) }
     val shown = drag ?: position.toFloat().coerceIn(0f, duration.toFloat())
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        OneLine(clock(shown.toDouble()), Wubz.Dim, 12)
-        Line(shown, { drag = it }, 0f..duration.toFloat(), "Seek", Modifier.weight(1f)) {
+        OneLine(clock(shown.toDouble()), dim, 12)
+        Line(shown, { drag = it; onTouch() }, 0f..duration.toFloat(), "Seek", Modifier.weight(1f), ink, rest) {
             drag?.let { model.seek(it.toDouble()) }
             drag = null
         }
-        OneLine(clock(duration), Wubz.Dim, 12)
+        OneLine(clock(duration), dim, 12)
     }
 }
 

@@ -130,8 +130,8 @@ internal class VoiceRemover(rate: Int, private val onMono: (Boolean) -> Unit) {
             val ri = (re[j] - re[i]) / 2
             val s = (lr + rr) * (lr + rr) + (li + ri) * (li + ri)
             val d = (lr - rr) * (lr - rr) + (li - ri) * (li - ri)
-            shared[i] = shared[i] * 0.45 + s * 0.55
-            apart[i] = apart[i] * 0.45 + d * 0.55
+            shared[i] = shared[i] * 0.65 + s * 0.35
+            apart[i] = apart[i] * 0.65 + d * 0.35
             sumShared += s
             sumApart += d
             newest[i] = sqrt(s).toFloat()
@@ -140,8 +140,8 @@ internal class VoiceRemover(rate: Int, private val onMono: (Boolean) -> Unit) {
         for (i in 0 until BINS) {
             val s = shared[i] + (if (i > 0) shared[i - 1] else 0.0) * 0.5 + (if (i < BINS - 1) shared[i + 1] else 0.0) * 0.5
             val d = apart[i] + (if (i > 0) apart[i - 1] else 0.0) * 0.5 + (if (i < BINS - 1) apart[i + 1] else 0.0) * 0.5
-            // Two unequal copies of a voice, as with a little echo, still count as the middle.
-            middle[i] = if (s <= 1e-12) 0.0 else ((1 - sqrt(d / s)) * 1.25).coerceIn(0.0, 1.0)
+            // Not more than it is sure of: taking more hurts the music sooner than it helps.
+            middle[i] = if (s <= 1e-12) 0.0 else (1 - sqrt(d / s)).coerceIn(0.0, 1.0)
         }
         var drum = 0.0
         for (i in 0 until BINS) {
@@ -185,7 +185,7 @@ internal class VoiceRemover(rate: Int, private val onMono: (Boolean) -> Unit) {
         val from = (i - NEAR / 2).coerceIn(0, BINS - NEAR)
         for (p in 0 until NEAR) sorted[p] = newest[from + p]
         val broad = median(NEAR)
-        val h = held.toDouble() * held * 2.5
+        val h = held.toDouble() * held * 6
         val b = broad.toDouble() * broad
         return if (h + b < 1e-12) 0.0 else b / (h + b)
     }

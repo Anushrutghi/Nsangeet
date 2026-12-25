@@ -76,6 +76,23 @@ internal class Biquad(private val rate: Int) {
         put((1 + c) / 2, -1 - c, (1 + c) / 2, 1 + alpha, -2 * c, 1 - alpha)
     }
 
+    /** Lifts or lowers everything below [hz]. */
+    fun lowShelf(hz: Double, db: Double) = shelf(hz, db, 1)
+
+    /** Lifts or lowers everything above [hz]. */
+    fun highShelf(hz: Double, db: Double) = shelf(hz, db, -1)
+
+    private fun shelf(hz: Double, db: Double, side: Int) = apply {
+        val w = turn(hz)
+        val a = 10.0.pow(db / 40)
+        val c = cos(w) * side
+        val slope = sin(w) * sqrt(((a + 1 / a) * (1 / 0.9 - 1) + 2) * a)
+        put(
+            a * (a + 1 - (a - 1) * c + slope), side * 2 * a * (a - 1 - (a + 1) * c), a * (a + 1 - (a - 1) * c - slope),
+            a + 1 + (a - 1) * c + slope, side * -2 * (a - 1 + (a + 1) * c), a + 1 + (a - 1) * c - slope,
+        )
+    }
+
     private fun put(n0: Double, n1: Double, n2: Double, d0: Double, d1: Double, d2: Double) {
         b0 = n0 / d0; b1 = n1 / d0; b2 = n2 / d0; a1 = d1 / d0; a2 = d2 / d0
     }
@@ -115,13 +132,16 @@ internal class Biquad(private val rate: Int) {
 }
 
 /** One band whose strength can change while sound runs through it. */
-private class Band(private val hz: Double, private val q: Double, rate: Int) {
+private class Band(rate: Int, private val shape: Biquad.(Double) -> Unit) {
     val filter = Biquad(rate)
 
     /** In decibels: how strong it is, and how strong it should become. */
     var db = 0.0
         private set
     var goal = 0.0
+
+    /** Sets [f] to what this will become. */
+    fun at(f: Biquad) = f.apply { shape(goal) }
 
     val works get() = db != 0.0 || goal != 0.0
 
@@ -131,7 +151,75 @@ private class Band(private val hz: Double, private val q: Double, rate: Int) {
         db += (goal - db) * part
         if (abs(goal - db) < 0.02) db = goal
         if (db == 0.0) filter.clear() // Nothing left to do: start clean the next time.
-        filter.peak(hz, q, db)
+        filter.shape(db)
+    }
+}
+
+/**
+ * Makes the equalizer sound as it is drawn. Bands overlap, so ten sliders at +6 would add up to far more. This works
+ * out how strong each filter must be for the whole to pass through what the sliders say.
+ */
+internal class Curve(private val rate: Int) {
+    private val most = rate * 0.43
+    private val points = DoubleArray(COUNT * 2 - 1) {
+        minOf(most, if (it < COUNT) Fx.BANDS[it].toDouble() else Fx.BANDS[it - COUNT] * sqrt(2.0))
+    }
+    private val probe = Biquad(rate)
+
+    /** For each filter, how much it should move for one decibel missing at each point. */
+    private val answer: Array<DoubleArray>
+
+    init {
+        // One decibel of each filter, heard at each point, and from that the least squares answer.
+        val one = Array(COUNT) { i -> DoubleArray(points.size) { k -> shape(probe, i, 3.0); decibels(probe, points[k]) / 3 } }
+        val m = Array(COUNT) { i ->
+            DoubleArray(COUNT + points.size) { j ->
+                if (j < COUNT) points.indices.sumOf { one[i][it] * one[j][it] * weight(it) } + (if (i == j) 0.02 else 0.0)
+                else one[i][j - COUNT] * weight(j - COUNT)
+            }
+        }
+        for (i in 0 until COUNT) {
+            val p = m[i][i]
+            for (j in m[i].indices) m[i][j] /= p
+            for (row in 0 until COUNT) if (row != i) {
+                val f = m[row][i]
+                for (j in m[row].indices) m[row][j] -= f * m[i][j]
+            }
+        }
+        answer = Array(COUNT) { m[it].copyOfRange(COUNT, COUNT + points.size) }
+    }
+
+    /** Sliders matter most, and halfway between them the line should be smooth. */
+    private fun weight(point: Int) = if (point < COUNT) 1.0 else 0.25
+
+    private fun decibels(f: Biquad, hz: Double) = 10 * log10(f.power(hz))
+
+    /** The strength of each filter for these sliders. */
+    fun solve(eq: List<Float>): DoubleArray {
+        val gains = DoubleArray(COUNT)
+        val missing = DoubleArray(points.size)
+        repeat(4) {
+            for (k in points.indices) missing[k] = if (k < COUNT) eq[k].toDouble() else (eq[k - COUNT] + eq[k - COUNT + 1]) / 2.0
+            for (i in 0 until COUNT) {
+                shape(probe, i, gains[i])
+                for (k in points.indices) missing[k] -= decibels(probe, points[k])
+            }
+            for (i in 0 until COUNT) gains[i] = (gains[i] + points.indices.sumOf { answer[i][it] * missing[it] }).coerceIn(-18.0, 18.0)
+        }
+        return gains
+    }
+
+    companion object {
+        private val COUNT = Fx.BANDS.size
+
+        /** The filter of one band. The outer two go on to the ends of what can be heard. */
+        fun shape(f: Biquad, band: Int, db: Double) {
+            when (band) {
+                0 -> f.lowShelf(42.0, db)
+                COUNT - 1 -> f.highShelf(11500.0, db)
+                else -> f.peak(Fx.BANDS[band].toDouble(), 1.1, db)
+            }
+        }
     }
 }
 
@@ -240,6 +328,48 @@ private class Limiter(rate: Int) {
 }
 
 /**
+ * Holds back only the bass when there is too much of it. Without this the limiter would turn the whole song down
+ * with every deep note, and voices would pump.
+ */
+private class BassGuard(rate: Int) {
+    private val low = Biquad(rate).lowpass(210.0)
+    private val deep = Array(2) { DoubleArray(BLOCK) }
+    private val fall = exp(-1.0 / (rate * 0.12))
+    private val quick = 1 - exp(-1.0 / (rate * 0.004))
+    private val slow = 1 - exp(-1.0 / (rate * 0.10))
+    private var loud = 0.0
+    private var gain = 1.0
+
+    fun run(l: DoubleArray, r: DoubleArray, n: Int, from: Double, step: Double) {
+        l.copyInto(deep[0], 0, 0, n)
+        r.copyInto(deep[1], 0, 0, n)
+        low.run(deep[0], n, 0)
+        low.run(deep[1], n, 1)
+        var amount = from
+        for (k in 0 until n) {
+            amount += step
+            loud = maxOf(abs(deep[0][k]), abs(deep[1][k]), loud * fall)
+            val want = if (loud > ROOM) ROOM / loud else 1.0
+            gain += (want - gain) * if (want < gain) quick else slow
+            val less = (1 - gain) * amount
+            l[k] -= deep[0][k] * less
+            r[k] -= deep[1][k] * less
+        }
+    }
+
+    fun clear() {
+        low.clear()
+        loud = 0.0
+        gain = 1.0
+    }
+
+    private companion object {
+        /** The highest peak of the bass; the rest is for everything above it. */
+        const val ROOM = 0.72
+    }
+}
+
+/**
  * Bass that small speakers can play too. It adds overtones of the deepest notes, and
  * the ear hears the note itself from them.
  */
@@ -258,7 +388,7 @@ private class Overtones(rate: Int) {
             loud = maxOf(abs(deep[k]), loud * fall)
             // Works the same for quiet and for loud notes.
             val x = if (loud > 1e-4) deep[k] / loud else 0.0
-            deep[k] = (0.75 * tanh(2.6 * x) + 0.55 * abs(x)) * loud
+            deep[k] = (0.75 * tanh(2.6 * x) + 0.55 * abs(x)) * loud / (1 + 1.5 * loud) // loud notes are heard anyway
         }
         floor.run(deep, n, 0)
         top.run(deep, n, 0)
@@ -340,13 +470,15 @@ class SoundShaper(rate: Int, /** Tells whether a song has no stereo at all, whil
     private val step = DoubleArray(PARTS)
 
     private val rate = rate
-    private val bands = Array(Fx.BANDS.size + 2) {
-        when (it) {
-            0 -> Band(62.0, 0.65, rate) // the bass slider: deep, but not the rumble below
-            1 -> Band(290.0, 0.9, rate) // makes room for it, so voices stay clear
-            else -> Band(Fx.BANDS[it - 2].toDouble(), 1.4, rate)
+    private val curve by lazy(LazyThreadSafetyMode.NONE) { Curve(rate) }
+    private val bands = Array(Fx.BANDS.size + 2) { i ->
+        when (i) {
+            0 -> Band(rate) { peak(62.0, 0.65, it) } // the bass slider: deep, but not the rumble below
+            1 -> Band(rate) { peak(290.0, 0.9, it) } // makes room for it, so voices stay clear
+            else -> Band(rate) { Curve.shape(this, i - 2, it) }
         }
     }
+    private val guard by lazy(LazyThreadSafetyMode.NONE) { BassGuard(rate) }
     private val voices = VoiceRemover(rate, onMono)
     private val spread by lazy(LazyThreadSafetyMode.NONE) { Wide(rate) }
     private val overtones by lazy(LazyThreadSafetyMode.NONE) { Overtones(rate) }
@@ -376,8 +508,12 @@ class SoundShaper(rate: Int, /** Tells whether a song has no stereo at all, whil
             fx = next
             bands[0].goal = next.bass.toDouble()
             bands[1].goal = next.bass * -0.22
-            for (i in next.eq.indices) bands[i + 2].goal = next.eq[i].toDouble()
-            goal[GAIN] = 10.0.pow(-boost(next) * 0.6 / 20)
+            val eq = if (next.eq.all { it == 0f }) null else curve.solve(next.eq)
+            for (i in next.eq.indices) bands[i + 2].goal = eq?.get(i) ?: 0.0
+            // Effects that add sound need room too, or the limiter would take it from every kick drum.
+            val added = next.reverb * 2.0 + next.spin * 1.0
+            goal[GAIN] = 10.0.pow(-(boost(next) * 0.5 + added) / 20)
+            goal[GUARD] = if (next.bass > 0 || next.eq.take(4).any { it > 0 }) 1.0 else 0.0
             goal[DEEP] = next.bass / 12.0
             goal[VOICE] = next.voice.toDouble()
             goal[WIDE] = next.wide.toDouble()
@@ -398,22 +534,28 @@ class SoundShaper(rate: Int, /** Tells whether a song has no stereo at all, whil
         }
     }
 
-    /** How much louder all boosts together make a usual song, in decibels. Bands that overlap add up. */
+    /** How much louder all boosts together make a usual song to the ear, in decibels. */
     private fun boost(fx: Fx): Double {
         if (fx.bass == 0f && fx.eq.all { it == 0f }) return 0.0
-        val all = listOf(Biquad(rate).peak(62.0, 0.65, fx.bass.toDouble()), Biquad(rate).peak(290.0, 0.9, fx.bass * -0.22)) +
-            fx.eq.mapIndexed { i, db -> Biquad(rate).peak(Fx.BANDS[i].toDouble(), 1.4, db.toDouble()) }
+        val all = bands.map { it.at(Biquad(rate)) }
         var before = 0.0
         var after = 0.0
         var hz = 32.0
         while (hz < rate * 0.42) {
             // Songs have most of their power around 80 Hz, and less with every octave above.
-            val usual = if (hz < 80) (hz / 80).pow(2) else 80 / hz
+            // The ear hardly counts the deepest of it, so more bass must not make the voice softer.
+            val usual = (if (hz < 80) (hz / 80).pow(2) else 80 / hz) * ear(hz)
             before += usual
             after += usual * all.fold(1.0) { p, f -> p * f.power(hz) }
             hz *= 1.26
         }
         return maxOf(0.0, 10 * log10(after / before))
+    }
+
+    /** How well the ear hears a pitch in loud music, as power: about halfway to the well-known A curve. */
+    private fun ear(hz: Double): Double {
+        val f = hz * hz
+        return 1.26 * 12194.0 * 12194 * f * f / ((f + 20.6 * 20.6) * (f + 12194.0 * 12194) * sqrt((f + 107.7 * 107.7) * (f + 737.9 * 737.9)))
     }
 
     /** Nothing to do, and nothing still fading. */
@@ -454,6 +596,7 @@ class SoundShaper(rate: Int, /** Tells whether a song has no stereo at all, whil
             VOICE -> voices.clear()
             WIDE -> spread.clear()
             DEEP -> overtones.clear()
+            GUARD -> guard.clear()
             TAPE -> tape.clear()
             RADIO -> radio.clear()
             WATER -> water.clear()
@@ -515,6 +658,7 @@ class SoundShaper(rate: Int, /** Tells whether a song has no stereo at all, whil
             l[k] *= all
             r[k] *= all
         }
+        if (moves(GUARD)) guard.run(l, r, n, now[GUARD], step[GUARD])
         limiter.run(l, r, n)
 
         // From the song to the shaped one once that has filled up, and back when everything is off.
@@ -551,7 +695,8 @@ class SoundShaper(rate: Int, /** Tells whether a song has no stereo at all, whil
         const val TAPE = 7
         const val RADIO = 8
         const val WATER = 9
-        const val PARTS = 10
+        const val GUARD = 10
+        const val PARTS = 11
 
         /** Mean power of a song at a comfortable level, about -15 dB. */
         const val TARGET = 0.032

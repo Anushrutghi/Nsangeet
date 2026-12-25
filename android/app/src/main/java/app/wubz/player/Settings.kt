@@ -38,7 +38,7 @@ data class Sound(
     /** How many times the song plays before the next one. */
     val times: Int = 1,
 ) {
-    fun toJson(): JSONObject = JSONObject()
+    fun toJson(): JSONObject = JSONObject().put("version", VERSION)
         .put("speed", speed.toDouble()).put("pitch", pitch.toDouble()).put("bass", bass.toDouble()).put("reverb", reverb.toDouble())
         .put("spin", spin.toDouble()).put("voice", voice.toDouble()).put("wide", wide.toDouble()).put("times", times)
         .put("tape", tape.toDouble()).put("radio", radio.toDouble()).put("water", water.toDouble()).put("turn", turn.toDouble()).put("strength", strength.toDouble())
@@ -51,12 +51,25 @@ data class Sound(
             val eq = o.optJSONArray("equalizer")?.let { a -> List(a.length()) { a.optDouble(it, 0.0).toFloat().coerceIn(-12f, 12f) } }
             // Before 0.6.2 three effects were only a setting of the equalizer.
             val old = OLD_CURVES[eq]
-            return Sound(
+            val sound = Sound(
                 n("speed", 0.5f..2f, 1f), n("pitch", 0.5f..1.5f, 1f), n("bass", 0f..12f), n("reverb", 0f..1f), n("spin", 0f..1f),
                 n("voice", 0f..1f), n("wide", 0f..1f), eq?.takeIf { it.size == FLAT.size && old == null } ?: FLAT,
                 if (old == "tape") 1f else n("tape", 0f..1f), if (old == "radio") 1f else n("radio", 0f..1f), if (old == "water") 1f else n("water", 0f..1f),
                 n("turn", 4f..20f, 10f), n("strength", 0f..1f, 1f), o.optInt("times", 1).coerceIn(1, 10),
             )
+            return if (o.optInt("version", 1) < VERSION) sound.renewed() else sound
+        }
+
+        /** 2: the presets and effects were made anew after 0.6.2. */
+        private const val VERSION = 2
+
+        /** A preset or effect from before is still that one, as it is now. What the user made stays. */
+        private fun Sound.renewed(): Sound {
+            val preset = OLD_PRESETS[equalizer]
+            val bands = EQ_PRESETS.find { it.second == preset }?.first ?: equalizer
+            val alone = copy(equalizer = FLAT, turn = 10f, times = 1)
+            val now = Effect.entries.find { it.at(strength, it.before) == alone }?.at(strength) ?: this
+            return now.copy(equalizer = bands, turn = turn, times = times)
         }
     }
 }
@@ -67,26 +80,39 @@ private val OLD_CURVES: Map<List<Float>?, String> = mapOf(
     listOf(-12f, -12f, -11f, -5f, 2f, 5f, 4f, -2f, -11f, -12f) to "radio",
 )
 
+/** The ready equalizers up to 0.6.2. */
+private val OLD_PRESETS: Map<List<Float>, String> = mapOf(
+    listOf(5f, 5f, 4f, 2f, 0f, 0f, 2f, 3f, 4f, 4f) to "Rock",
+    listOf(-1f, 0f, 2f, 4f, 4f, 3f, 1f, 0f, -1f, -1f) to "Pop",
+    listOf(-2f, -1f, 0f, 2f, 4f, 4f, 4f, 3f, 1f, 0f) to "Vocal",
+    listOf(6f, 6f, 5f, 3f, 0f, 0f, 1f, 0f, 1f, 2f) to "Hip-hop",
+    listOf(6f, 5f, 3f, 0f, -2f, 1f, 1f, 3f, 5f, 6f) to "Electronic",
+    listOf(3f, 3f, 2f, 1f, 1f, 1f, 2f, 3f, 3f, 2f) to "Acoustic",
+    listOf(9f, 8f, 6f, 3f, 0f, 0f, 0f, 0f, 0f, 0f) to "Deep bass",
+    listOf(0f, 0f, 0f, 0f, 0f, 1f, 2f, 4f, 5f, 6f) to "Bright",
+    listOf(-4f, -3f, -1f, 1f, 3f, 3f, 2f, 0f, -2f, -4f) to "Late night",
+)
+
 /** An equalizer that the user made and named. */
 data class OwnEq(val name: String, val bands: List<Float>)
 
 /** One-tap sounds. They leave your equalizer alone. */
-enum class Effect(val label: String, val sound: Sound) {
+enum class Effect(val label: String, val sound: Sound, /** How it was up to 0.6.2. */ val before: Sound = sound) {
     Normal("Normal", Sound()),
-    Slowed("Slowed + reverb", Sound(0.85f, 0.85f, 2f, 0.45f)),
-    Nightcore("Nightcore", Sound(1.25f, 1.25f)),
+    Slowed("Slowed + reverb", Sound(0.85f, 0.85f, 4f, 0.5f), Sound(0.85f, 0.85f, 2f, 0.45f)),
+    Nightcore("Nightcore", Sound(1.25f, 1.25f, 3f, wide = 0.25f), Sound(1.25f, 1.25f)),
     Bass("Bass boost", Sound(bass = 9f)),
-    Around("8D", Sound(reverb = 0.15f, spin = 1f)),
+    Around("8D", Sound(bass = 4f, reverb = 0.2f, spin = 1f), Sound(reverb = 0.15f, spin = 1f)),
     Karaoke("Karaoke", Sound(voice = 1f)),
-    Hall("Concert hall", Sound(reverb = 0.6f, wide = 0.5f)),
+    Hall("Concert hall", Sound(bass = 3f, reverb = 0.7f, wide = 0.4f), Sound(reverb = 0.6f, wide = 0.5f)),
     LoFi("Lo-fi", Sound(0.95f, 0.95f, 3f, 0.15f, tape = 1f)),
-    Underwater("Underwater", Sound(reverb = 0.35f, water = 1f)),
+    Underwater("Underwater", Sound(reverb = 0.3f, water = 1f), Sound(reverb = 0.35f, water = 1f)),
     Radio("Old radio", Sound(radio = 1f)),
     Deep("Deep voice", Sound(pitch = 0.8f)),
     High("High voice", Sound(pitch = 1.3f));
 
     /** This effect, [part] of the way from the plain song. */
-    fun at(part: Float): Sound {
+    fun at(part: Float, sound: Sound = this.sound): Sound {
         if (this == Normal) return sound
         fun near(plain: Float, full: Float) = Math.round((plain + (full - plain) * part) * 100) / 100f
         return sound.run {

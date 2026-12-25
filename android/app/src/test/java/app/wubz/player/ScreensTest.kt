@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -267,6 +268,53 @@ class ScreensTest {
     }
 
     @Test
+    fun videosFillTheScreenWhenAsked() {
+        val songs = model.catalog.songs.take(3)
+        model.showForTest(songs, 1)
+        compose.setContent { WubzApp(model, opening = false) }
+        compose.onNode(hasClickLabel("Open player")).performClick()
+        // Songs start with their cover, as always.
+        assertFalse(Extras.video.value)
+        compose.onNodeWithContentDescription("Full screen").assertDoesNotExist()
+        press("Show video")
+        compose.waitForIdle()
+        assertTrue(Extras.video.value)
+        shot("video")
+        press("Full screen")
+        compose.onNodeWithContentDescription("Leave full screen").assertExists()
+        shot("video-full")
+        press("Fill the screen")
+        press("Show the whole video")
+        press("Leave full screen")
+        compose.onNodeWithContentDescription("Leave full screen").assertDoesNotExist()
+        press("Show video")
+        compose.waitForIdle()
+        assertFalse(Extras.video.value)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w852dp-h393dp-land-xhdpi")
+    fun videosFillATurnedScreen() {
+        model.settings.theme = Theme.White
+        model.showForTest(model.catalog.songs.take(3), 1)
+        compose.setContent { WubzApp(model, opening = false) }
+        compose.onNode(hasClickLabel("Open player")).performClick()
+        press("Show video")
+        press("Full screen")
+        shot("video-full-land")
+        val area = compose.onNodeWithContentDescription("Video")
+        // The buttons go with a tap and come back with another.
+        area.performTouchInput { click(Offset(width * 0.2f, height * 0.5f)) }
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNodeWithContentDescription("Leave full screen").assertDoesNotExist()
+        area.performTouchInput { click(Offset(width * 0.2f, height * 0.5f)) }
+        compose.mainClock.advanceTimeBy(1000)
+        press("Leave full screen")
+        compose.onNodeWithContentDescription("Video").assertDoesNotExist()
+        model.settings.theme = Theme.Midnight
+    }
+
+    @Test
     fun effectsHaveAStrengthAndASwitch() {
         val s = model.settings
         val before = s.sound
@@ -290,8 +338,17 @@ class ScreensTest {
         assertTrue(s.fx.isNeutral)
         s.effectsOn = true
         // Lo-fi from before 0.6.2 was saved as an equalizer.
-        val old = Sound(0.95f, 0.95f, 3f, 0.15f, equalizer = listOf(0f, 2f, 3f, 2f, 1f, 0f, -2f, -5f, -9f, -12f)).toJson().apply { remove("tape"); remove("turn"); remove("strength") }
+        val old = Sound(0.95f, 0.95f, 3f, 0.15f, equalizer = listOf(0f, 2f, 3f, 2f, 1f, 0f, -2f, -5f, -9f, -12f)).toJson().apply { remove("version"); remove("tape"); remove("turn"); remove("strength") }
         assertEquals(Effect.LoFi.sound, Sound.fromJson(old))
+        // Effects and presets were made anew after it: what was chosen stays chosen.
+        fun before(sound: Sound) = Sound.fromJson(sound.toJson().apply { remove("version") })
+        for (e in Effect.entries) for (part in listOf(0.4f, 1f)) {
+            if (e != Effect.Normal) assertEquals(e.at(part).copy(times = 3), before(e.at(part, e.before).copy(times = 3)))
+        }
+        val rock = EQ_PRESETS.first { it.second == "Rock" }.first
+        assertEquals(Sound(bass = 4f, equalizer = rock), before(Sound(bass = 4f, equalizer = listOf(5f, 5f, 4f, 2f, 0f, 0f, 2f, 3f, 4f, 4f))))
+        val mine = Sound(1.1f, bass = 5f, equalizer = List(10) { it.toFloat() })
+        assertEquals(mine, before(mine))
         s.sound = before
     }
 
@@ -662,7 +719,7 @@ class ScreensTest {
         s.sound = Sound()
         s.apply(Effect.Slowed)
         assertEquals(Effect.Slowed, s.effect)
-        assertEquals(0.45f, s.fx.reverb)
+        assertEquals(Effect.Slowed.sound.reverb, s.fx.reverb)
         s.apply(Effect.Normal)
         assertTrue(s.fx.isNeutral)
 

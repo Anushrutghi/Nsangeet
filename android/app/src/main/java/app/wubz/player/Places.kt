@@ -11,7 +11,8 @@ import kotlin.math.sin
 
 /**
  * 8D: carries the song around your head. A sound at one side reaches the far ear later, softer and duller,
- * and from behind both ears hear it duller. Those are the signs the brain uses to place a sound.
+ * and from behind both ears hear it duller. Those are the signs the brain uses to place a sound. Bass stays in the
+ * middle: nobody can tell where it comes from, and moving it only makes it weak.
  */
 internal class Around(private val rate: Int) {
     /** The way from one of the song's two sides to one ear. */
@@ -26,6 +27,8 @@ internal class Around(private val rate: Int) {
     private val lines = Array(2) { Late(rate / 500) }
     private val paths = Array(4) { Path() }
     private val low = DoubleArray(2)
+    private val floor = Biquad(rate).highpass(200.0)
+    private val high = Array(2) { DoubleArray(BLOCK) }
     private val goalWait = DoubleArray(2)
     private val goalLoud = DoubleArray(2)
     private val goalBright = DoubleArray(2)
@@ -43,19 +46,23 @@ internal class Around(private val rate: Int) {
         if (angle > 2 * PI) angle -= 2 * PI
         out[0].fill(0.0, 0, n)
         out[1].fill(0.0, 0, n)
+        l.copyInto(high[0], 0, 0, n)
+        r.copyInto(high[1], 0, 0, n)
+        floor.run(high[0], n, 0)
+        floor.run(high[1], n, 1)
         val oldBehind = behind
         behind = (1 - cos(angle)) / 2
         for (s in 0..1) {
             // The two sides of the song stay apart while they circle, so it keeps its stereo.
             val at = angle + if (s == 0) -SPREAD else SPREAD
-            val x = if (s == 0) l else r
+            val x = high[s]
             val line = lines[s]
             val p0 = paths[s * 2]
             val p1 = paths[s * 2 + 1]
             for (e in 0..1) {
                 val near = if (e == 0) -sin(at) else sin(at) // how much this ear faces it: -1 to 1
                 goalWait[e] = reach * (if (near >= 0) 1 - near else 1 + asin(-near)) + 2
-                goalLoud[e] = 10.0.pow((near * 4.6 - 1.6) / 20)
+                goalLoud[e] = 10.0.pow((near * 5.6 - 1.6) / 20)
                 goalBright[e] = 1.05 + 0.95 * cos(acos(near) * 180 / 150)
                 val p = if (e == 0) p0 else p1
                 if (p.wait < 0) {
@@ -88,13 +95,13 @@ internal class Around(private val rate: Int) {
         var amount = from
         for (k in 0 until n) {
             amount += step
-            val back = (oldBehind + (behind - oldBehind) * k / n) * 0.55
+            val back = (oldBehind + (behind - oldBehind) * k / n) * 0.60
             for (e in 0..1) {
                 val o = out[e]
                 low[e] += (o[k] - low[e]) * dullKeep
                 val placed = low[e] + (o[k] - low[e]) * (1 - back)
                 val x = if (e == 0) l else r
-                x[k] += (placed * LEVEL - x[k]) * amount
+                x[k] += (placed * LEVEL - high[e][k]) * amount
             }
         }
     }
@@ -103,19 +110,21 @@ internal class Around(private val rate: Int) {
         for (line in lines) line.clear()
         for (p in paths) { p.wait = -1.0; p.x1 = 0.0; p.y1 = 0.0 }
         low.fill(0.0)
+        floor.clear()
         angle = 0.0
         behind = 0.0
     }
 
     private companion object {
         const val SPREAD = 0.5
-        const val LEVEL = 0.76
+        const val LEVEL = 0.83
     }
 }
 
 /**
  * A concert hall: eight long echoes that feed each other and slowly drift, so no single echo or ringing
- * tone can be heard. Bass stays out of it, which keeps the low end clear.
+ * tone can be heard. Before them come a few single echoes from the nearest walls, which tell the ear how big the
+ * hall is. Bass stays out of it, and the hall steps back while the song is loud, so voices stay clear.
  */
 internal class Room(private val rate: Int) {
     private class Diffuser(size: Int) {
@@ -139,15 +148,24 @@ internal class Room(private val rate: Int) {
     private val soft = DoubleArray(8)
     private val tap = DoubleArray(8)
     private val diffusers = Array(2) { ch -> listOf(4.3, 7.1, 11.7, 17.3).map { Diffuser(ms(it + ch * 0.9)) } }
-    private val before = Array(2) { Late(ms(24.0) + 8) }
+    private val before = Array(2) { Late(ms(60.0) + 8) }
     private val floors = Biquad(rate).highpass(190.0)
     private val send = Array(2) { DoubleArray(BLOCK) }
-    private val damp = 1 - exp(-2 * PI * 5200 / rate)
+    private val damp = 1 - exp(-2 * PI * 6000 / rate)
     private var drift = 0.0
     private var size = -1.0
     private val fill = 1 - exp(-1.0 / (rate * 0.012))
     /** It fills up softly: a sudden start would come back as a click. */
     private var feed = 0.0
+
+    /** The nearest walls: when each echo comes to the left and to the right ear, and how loud. */
+    private val walls = arrayOf(doubleArrayOf(11.3, 19.7, 31.1, 46.9), doubleArrayOf(13.9, 23.3, 28.7, 51.7)).map { w -> DoubleArray(4) { w[it] * rate / 1000 } }
+    private val wallLoud = doubleArrayOf(0.42, -0.34, 0.27, -0.2)
+    private val near = DoubleArray(2)
+    private val wallDull = 1 - exp(-2 * PI * 8000 / rate)
+    private val follow = 1 - exp(-1.0 / (rate * 0.06))
+    private var songLoud = 0.0
+    private var hallLoud = 0.0
 
     fun run(l: DoubleArray, r: DoubleArray, n: Int, from: Double, step: Double) {
         val now = from + step * n
@@ -192,9 +210,21 @@ internal class Room(private val rate: Int) {
             for (i in 0 until 8) lines[i].put(tap[i] - sum + if (i and 1 == 0) inL else inR)
             val wetL = tap[0] - tap[1] + tap[2] + tap[3] + tap[4] - tap[5] - tap[6] + tap[7]
             val wetR = tap[0] + tap[1] - tap[2] + tap[3] - tap[4] - tap[5] + tap[6] + tap[7]
-            val dry = 1 - amount * 0.22
-            l[k] = l[k] * dry + wetL * amount * WET
-            r[k] = r[k] * dry + wetR * amount * WET
+            var wallL = 0.0
+            var wallR = 0.0
+            for (i in 0 until 4) {
+                // Each ear also gets some from the other side.
+                wallL += before[i and 1].near(walls[0][i]) * wallLoud[i]
+                wallR += before[1 - (i and 1)].near(walls[1][i]) * wallLoud[i]
+            }
+            near[0] += (wallL - near[0]) * wallDull
+            near[1] += (wallR - near[1]) * wallDull
+            songLoud += (abs(l[k]) + abs(r[k]) - songLoud) * follow
+            hallLoud += (abs(wetL) + abs(wetR) - hallLoud) * follow
+            val back = 1 - 0.45 * songLoud / (songLoud + hallLoud + 1e-9)
+            // The song makes room for the hall, but keeps its bass.
+            l[k] += (-send[0][k] * 0.14 + wetL * back * WET + near[0]) * amount
+            r[k] += (-send[1][k] * 0.14 + wetR * back * WET + near[1]) * amount
         }
         for (i in 0 until 8) if (abs(soft[i]) < 1e-15) soft[i] = 0.0
     }
@@ -205,10 +235,13 @@ internal class Room(private val rate: Int) {
         for (side in diffusers) for (d in side) d.clear()
         soft.fill(0.0)
         floors.clear()
+        near.fill(0.0)
+        songLoud = 0.0
+        hallLoud = 0.0
         feed = 0.0
     }
 
     private companion object {
-        const val WET = 0.46
+        const val WET = 0.50
     }
 }

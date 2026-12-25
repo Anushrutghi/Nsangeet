@@ -32,7 +32,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -75,6 +77,18 @@ fun MediaItem.toSong(): Song? = mediaMetadata.extras?.getString(SONG)?.let { tex
 /** Where in the song this item starts, in seconds: not 0 for the parts that Remix plays. */
 val MediaItem.startsAt get() = clippingConfiguration.startPositionMs / 1000.0
 
+/** The uploads that this item is played from, best first. */
+private val MediaItem.ids get() = localConfiguration?.uri?.lastPathSegment ?: mediaId
+private val MediaItem.hasClip get() = ids != mediaId
+
+/** Goes on with another version of the song that is on, from the same place. It may be shorter: [seconds] long, or 0 if unknown. */
+fun Player.swapPlaying(item: MediaItem, seconds: Int) {
+    val index = currentMediaItemIndex
+    val at = if (seconds > 0) minOf(currentPosition, (seconds - 20).coerceAtLeast(0) * 1000L) else currentPosition
+    replaceMediaItem(index, item)
+    seekTo(index, at)
+}
+
 /** A Remix party in progress. */
 data class Party(val from: String, val count: Int)
 
@@ -87,6 +101,9 @@ fun jumpBack(at: Long, length: Long, loop: Loop?): Long? = when {
     length - at < 220 -> 0
     else -> null
 }
+
+/** What to show for a song: the upload that its sound comes from, so the two always fit. [next] is the one to get ready for. */
+data class Picture(val song: String, val video: String, val next: String? = null)
 
 /** Parts of the player that Android's media controls don't cover. The app and its service share one process. */
 object Extras {
@@ -107,6 +124,12 @@ object Extras {
 
     /** The song has no stereo, so its singer can't be taken out. */
     val mono = MutableStateFlow(false)
+
+    /** Whether songs are watched. Those that only have a cover then play from their music video. */
+    val video = MutableStateFlow(false)
+
+    /** Null while it is looked for. */
+    val picture = MutableStateFlow<Picture?>(null)
 
     val levels: StateFlow<FloatArray> get() = _levels
     internal val _levels = MutableStateFlow(FloatArray(Levels.BARS))
@@ -144,6 +167,9 @@ class PlaybackService : MediaSessionService() {
     private var similar: Job? = null
     private var failures = 0
     private var tempo: Job? = null
+    private var clips: Job? = null
+    /** Some songs in the queue play from their music video. */
+    private var clipped = false
     private var savedQueue: List<Song>? = null
 
     override fun onCreate() {
@@ -177,6 +203,7 @@ class PlaybackService : MediaSessionService() {
             .setCallback(AddSongs)
             .build()
         Extras.service = this
+        scope.launch { Extras.video.collect { findClips() } }
         scope.launch { Extras.speaker.collect { id -> onBoth { it.setPreferredAudioDevice(speaker(id)) } } }
     }
 
@@ -187,6 +214,7 @@ class PlaybackService : MediaSessionService() {
         Extras.party.value = null
         Extras.sleepAt.value = null
         Extras.loop.value = null
+        Extras.picture.value = null
         settings.onChange = null
         savePlace()
         scope.cancel()
@@ -325,6 +353,7 @@ class PlaybackService : MediaSessionService() {
                 applySettings(both = false, slowly = false)
                 Extras.party.value?.let { Extras.party.value = it.copy(count = it.count + 1) }
                 findHooksAhead()
+                findClips()
                 addSimilarAtTheEnd()
             }
         }
@@ -355,6 +384,59 @@ class PlaybackService : MediaSessionService() {
             val have = List(player.mediaItemCount) { player.getMediaItemAt(it).toSong()?.let(::songKey) }.toSet()
             player.addMediaItems(more.filter { songKey(it) !in have }.take(20).map { playable(it.toMediaItem()) })
         }
+    }
+
+    // ---------- videos ----------
+
+    /** Gets the video of this song and then of the next. When nobody watches, songs go back to their usual sound. */
+    private fun findClips() {
+        clips?.cancel()
+        if (!Extras.video.value) {
+            Extras.picture.value = null
+            // The song that is on carries on.
+            if (clipped) for (i in 0 until player.mediaItemCount) {
+                val item = player.getMediaItemAt(i)
+                if (i != player.currentMediaItemIndex && item.hasClip) player.replaceMediaItem(i, playable(item))
+            }
+            clipped = player.currentMediaItem?.hasClip == true
+            return
+        }
+        val now = player.currentMediaItem ?: return
+        val song = now.toSong() ?: return
+        if (Extras.picture.value?.song != song.id) Extras.picture.value = null
+        clips = scope.launch {
+            // Skipping through songs needs no video of each.
+            delay(250)
+            useClip(player.currentMediaItemIndex)
+            // The sound says which upload it found.
+            withTimeoutOrNull(15_000) { while (player.playbackState != Player.STATE_READY) delay(100) }
+            val ids = player.currentMediaItem?.ids ?: return@launch
+            val picture = Picture(song.id, cache.upload(ids) ?: ids.substringBefore(','))
+            Extras.picture.value = picture
+            val next = player.nextMediaItemIndex
+            if (next == C.INDEX_UNSET || next == player.currentMediaItemIndex) return@launch
+            delay(2_000)
+            useClip(next)
+            if (next < player.mediaItemCount) Extras.picture.value = picture.copy(next = player.getMediaItemAt(next).ids.substringBefore(','))
+        }
+    }
+
+    /** Lets a song whose upload is only a cover play from its music video. */
+    private suspend fun useClip(index: Int) {
+        val item = player.getMediaItemAt(index)
+        val song = item.toSong() ?: return
+        // A party plays parts that were picked for the usual upload.
+        if (item.hasClip || Extras.party.value != null) return
+        val clip = runCatching { runInterruptible(Dispatchers.IO) { YouTube.clips.find(song) } }.getOrNull() ?: return
+        val better = playable(item, clip.id)
+        // All that takes long is done while the song still plays.
+        if (index == player.currentMediaItemIndex) runCatching { runInterruptible(Dispatchers.IO) { cache.warm(better.ids) } }.onFailure { return }
+        currentCoroutineContext().ensureActive()
+        if (index >= player.mediaItemCount || player.getMediaItemAt(index).mediaId != item.mediaId || Extras.party.value != null) return
+        clipped = true
+        if (index != player.currentMediaItemIndex) return player.replaceMediaItem(index, better)
+        fader.cancel()
+        player.swapPlaying(better, clip.seconds)
     }
 
     // ---------- Remix ----------
@@ -459,7 +541,8 @@ class PlaybackService : MediaSessionService() {
     private companion object {
         const val PARTY_BLEND = 2.5
 
-        fun playable(item: MediaItem): MediaItem =
-            item.buildUpon().setUri("wubz://song/${item.mediaId}").build()
+        /** With a [clip] the song plays from that upload, and from its own if that fails. */
+        fun playable(item: MediaItem, clip: String? = null): MediaItem =
+            item.buildUpon().setUri("wubz://song/${listOfNotNull(clip, item.mediaId).joinToString(",")}").build()
     }
 }
