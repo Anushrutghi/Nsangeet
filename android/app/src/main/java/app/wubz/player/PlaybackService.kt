@@ -162,6 +162,8 @@ class PlaybackService : MediaSessionService() {
     private val lyrics = LyricsClient(YouTube.client)
     private val shapers = mutableListOf<FxProcessor>()
     private var drops: DropSounds? = null
+    @Volatile
+    private var voices: VoiceFinding? = null
     private var ticking: Job? = null
     private var hooks: Job? = null
     private var similar: Job? = null
@@ -223,11 +225,12 @@ class PlaybackService : MediaSessionService() {
         fader.release()
         player.release()
         drops?.release()
+        voices?.release()
         super.onDestroy()
     }
 
     private fun newPlayer(main: Boolean): ExoPlayer {
-        val shaper = FxProcessor({ Extras._levels.subscriptionCount.value > 0 }, { if (main) Extras.mono.value = it }, if (main) { l -> Extras._levels.value = l } else null)
+        val shaper = FxProcessor({ Extras._levels.subscriptionCount.value > 0 }, { if (main) Extras.mono.value = it }, { voices?.map(it) }, if (main) { l -> Extras._levels.value = l } else null)
         shapers += shaper
         shaper.fx = settings.fx
         return ExoPlayer.Builder(this, FxRenderers(this, shaper))
@@ -293,6 +296,7 @@ class PlaybackService : MediaSessionService() {
             val now = SystemClock.elapsedRealtime()
             fader.tick(now)
             playAgain()
+            findVoices()
             if (Extras.sleepAt.value?.let { now >= it } == true) {
                 Extras.sleepAt.value = null
                 player.pause()
@@ -304,6 +308,20 @@ class PlaybackService : MediaSessionService() {
             // Blends and loops need a close watch. Otherwise the phone may rest longer.
             delay(if (fader.busy || staysOnSong()) 50 else 250)
         }
+    }
+
+    /** While the voice is being removed, says which songs it has to be found in: this one, and soon the next. */
+    private fun findVoices() {
+        if (settings.fx.voice == 0f) {
+            voices?.want(emptyList())
+            return
+        }
+        val item = player.currentMediaItem ?: return
+        val spots = mutableListOf(Spot(item.ids, item.startsAt + player.currentPosition / 1000.0))
+        val next = player.nextMediaItemIndex
+        val left = player.duration - player.currentPosition
+        if (next != C.INDEX_UNSET && player.duration != C.TIME_UNSET && left < 30_000) player.getMediaItemAt(next).let { spots += Spot(it.ids, it.startsAt) }
+        (voices ?: VoiceFinding.create(this, cache).also { voices = it }).want(spots)
     }
 
     /** More of this song is to come, so nothing may blend into the next one. */

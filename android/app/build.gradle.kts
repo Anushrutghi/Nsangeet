@@ -17,8 +17,9 @@ android {
         applicationId = "app.wubz.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.6.3"
+        versionCode = 15
+        versionName = "0.6.4"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Where updates come from. The update check builds an old version that asks the test computer instead.
         val old = project.hasProperty("oldVersion")
         if (old) { versionCode = 1; versionName = "0.0.1" }
@@ -62,6 +63,7 @@ android {
     }
     // The song list is shared with the website.
     sourceSets["main"].assets.srcDir("../../app/data")
+    sourceSets["androidTest"].assets.srcDir("../../public") // the data that karaoke fetches
     testOptions.unitTests {
         isIncludeAndroidResources = true // screens are opened in tests
         all { it.systemProperty("robolectric.pixelCopyRenderMode", "hardware") }
@@ -83,6 +85,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.media3:media3-exoplayer:1.11.0")
     implementation("androidx.media3:media3-session:1.11.0")
+    implementation("androidx.media3:media3-inspector:1.11.0") // reads songs ahead of the player, for karaoke
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
@@ -100,4 +103,6 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("org.json:json:20240303")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

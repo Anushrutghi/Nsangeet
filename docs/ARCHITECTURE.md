@@ -72,7 +72,13 @@ Effects fade in over about 30 ms, on blocks of 32 sounds, so changes never click
 `Curve` works out filter strengths that together give what the sliders show. `BassGuard` turns down only the bass when it
 gets too strong, before the limiter would turn down the whole song. Saved sounds have a `version`: when a preset or effect
 is changed, keep its old values in `Settings.kt`, so that songs saved with it move on to the new one. `Levels` only measures while
-moving bars are on screen. The voice remover takes out what both ears share, except the bass and drums; a singer who isn't in the middle stays.
+moving bars are on screen.
+
+Karaoke knows voices by their sound. `VoiceFinding.kt` reads the song about 45 s ahead of the player and `VoiceNet.kt` runs the voice half of
+[Spleeter](https://github.com/deezer/spleeter) on it, in plain Kotlin. The result is a `VoiceMap`: how much of each pitch is voice at each moment.
+`VoiceRemover.kt` takes that much out. Until the map is there, or when a phone is too slow for it, it takes out what both ears share, except the bass and drums.
+The app fetches the network once, when karaoke is first used, from `public/voice-1.bin` (10 MB, made by `scripts/build-voice.py`). So the website
+must have that file before an app that asks for it is released. Songs are cached in parts of 512 KB, so both readers share one download.
 
 The sound always leads. `Follower` runs the picture a little faster or slower to stay with it, and jumps only when it is far off.
 The picture comes from the upload that the sound was loaded from (`Extras.picture`), never just the first ID. About half of all songs are

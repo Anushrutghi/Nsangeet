@@ -2,6 +2,7 @@ package app.wubz.player
 
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -45,11 +46,12 @@ internal class Fourier(private val size: Int) {
 }
 
 /**
- * Takes the singer out of a stereo song. Singers are mixed into the middle, so for every pitch this works out
+ * Takes the singer out of a song. Where a [VoiceMap] says what is voice, exactly that goes. Until there is one, it
+ * makes a guess that works for stereo songs. Singers are mixed into the middle, so for every pitch this works out
  * how much of it both ears share, and removes that part only. It leaves the low bass, and drums: a drum is short
  * and has all pitches at once, while a voice holds a few.
  */
-internal class VoiceRemover(rate: Int, private val onMono: (Boolean) -> Unit) {
+internal class VoiceRemover(private val rate: Int, private val onMono: (Boolean) -> Unit) {
     private val fourier = Fourier(SIZE)
     private val window = DoubleArray(SIZE) { sin(PI * (it + 0.5) / SIZE) }
     private val input = Array(2) { DoubleArray(SIZE) }
@@ -86,6 +88,16 @@ internal class VoiceRemover(rate: Int, private val onMono: (Boolean) -> Unit) {
     private var frames = 0
     private var mono: Boolean? = null
 
+    /** What is known about this song, and which of its sounds comes next: counted from the start of the song. */
+    var map: VoiceMap? = null
+    var place = 0L
+    private val row = FloatArray(VoiceMap.WIDTH)
+    /** For every pitch, the part that is voice. It stays when the map ends, to fade out from. */
+    private val voice = DoubleArray(BINS)
+    /** 0: all is a guess; 1: all comes from the map. */
+    private var known = 0.0
+    private var first = true
+
     val busy get() = mix > 0.0
 
     /** A song that starts without its singer: no moment with the voice first. */
@@ -103,12 +115,32 @@ internal class VoiceRemover(rate: Int, private val onMono: (Boolean) -> Unit) {
             val y = output[1][filled]
             if (++filled == STEP) {
                 filled = 0
+                look((place + k + 1 - SIZE / 2) / rate.toDouble())
                 piece(amount)
             }
             if (up != 0.0) mix = (mix + up).coerceIn(0.0, 1.0)
             l[k] = a + (x - a) * mix
             r[k] = b + (y - b) * mix
         }
+    }
+
+    /** Finds out what is voice at this time of the song. */
+    private fun look(seconds: Double) {
+        if (map?.read(seconds, row) == true) {
+            known = if (first) 1.0 else minOf(1.0, known + BLEND)
+            var top = 0f
+            for (k in TOP until VoiceMap.WIDTH) top += row[k]
+            top /= VoiceMap.WIDTH - TOP
+            for (i in 0 until BINS) {
+                val at = i.toDouble() * rate / SIZE / VoiceMap.PITCH
+                val k = at.toInt()
+                // The network hears up to 11 kHz. Breath and S sounds go on above that.
+                val v = if (k >= TOP) top.toDouble() else row[k] + (row[k + 1] - row[k]) * (at - k)
+                // A little more than it says: a trace of voice is heard sooner than a gap in the music.
+                voice[i] = 1 - (1 - v).pow(1.8)
+            }
+        } else known = maxOf(0.0, known - BLEND)
+        first = false
     }
 
     private fun piece(amount: Double) {
@@ -136,7 +168,7 @@ internal class VoiceRemover(rate: Int, private val onMono: (Boolean) -> Unit) {
             sumApart += d
             newest[i] = sqrt(s).toFloat()
         }
-        val strength = amount * stereo(sumShared, sumApart)
+        val strength = amount * stereo(sumShared, sumApart) * (1 - known)
         for (i in 0 until BINS) {
             val s = shared[i] + (if (i > 0) shared[i - 1] else 0.0) * 0.5 + (if (i < BINS - 1) shared[i + 1] else 0.0) * 0.5
             val d = apart[i] + (if (i > 0) apart[i - 1] else 0.0) * 0.5 + (if (i < BINS - 1) apart[i + 1] else 0.0) * 0.5
@@ -157,7 +189,7 @@ internal class VoiceRemover(rate: Int, private val onMono: (Boolean) -> Unit) {
             val cr = (lr + rr) / 2 * take
             val ci = (li + ri) / 2 * take
             // Where nearly everything is voice, what is left at the sides is its echo.
-            val rest = 1 - 0.6 * take * middle[i]
+            val rest = (1 - 0.6 * take * middle[i]) * (1 - amount * known * voice[i])
             val lr2 = (lr - cr) * rest
             val li2 = (li - ci) * rest
             val rr2 = (rr - cr) * rest
@@ -209,9 +241,11 @@ internal class VoiceRemover(rate: Int, private val onMono: (Boolean) -> Unit) {
         allApart = allApart * memory + d
         if (allShared < 1e-6) return 1.0
         val part = ((allApart / allShared - 0.0001) / 0.0009).coerceIn(0.0, 1.0)
-        if (++frames > sure && mono != (part < 0.5)) {
-            mono = part < 0.5
-            onMono(part < 0.5)
+        // With a map, songs without stereo work too.
+        val lost = part < 0.5 && known < 0.5
+        if (++frames > sure && mono != lost) {
+            mono = lost
+            onMono(lost)
         }
         return part
     }
@@ -225,6 +259,8 @@ internal class VoiceRemover(rate: Int, private val onMono: (Boolean) -> Unit) {
         filled = 0
         mix = 0.0
         frames = 0
+        known = 0.0
+        first = true
         allShared = 0.0
         allApart = 0.0
         if (mono == true) onMono(false)
@@ -237,5 +273,9 @@ internal class VoiceRemover(rate: Int, private val onMono: (Boolean) -> Unit) {
         const val BINS = SIZE / 2 + 1
         const val PAST = 9
         const val NEAR = 17
+        /** How fast the map takes over from the guess: about a seventh of a second. */
+        const val BLEND = 0.08
+        /** Above this pitch of the map its last ones count together. */
+        const val TOP = 450
     }
 }
