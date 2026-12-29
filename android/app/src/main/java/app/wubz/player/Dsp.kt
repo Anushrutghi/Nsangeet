@@ -566,6 +566,12 @@ class SoundShaper(rate: Int, /** Tells whether a song has no stereo at all, whil
         return true
     }
 
+    /** Tells what is known about the voice in this song, and which of its sounds comes next. */
+    fun at(map: VoiceMap?, place: Long) {
+        voices.map = map
+        voices.place = place
+    }
+
     /** [size] counts both channels. */
     fun run(pcm: ShortArray, size: Int = pcm.size) {
         fresh = false
@@ -579,6 +585,7 @@ class SoundShaper(rate: Int, /** Tells whether a song has no stereo at all, whil
             val n = minOf(BLOCK, (size - at) / 2)
             block(pcm, at, n, calm)
             at += n * 2
+            voices.place += n
         }
     }
 

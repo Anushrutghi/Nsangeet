@@ -89,7 +89,8 @@ YouTube's terms don't allow, so it is not on Google Play and may stop working at
 ## License
 
 The Android app (`android/`) is under the [GNU GPL v3](android/LICENSE), because it uses
-[NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor). The rest has no license yet: you can read it,
+[NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor). `public/voice-1.bin` is made from
+[Spleeter](https://github.com/deezer/spleeter), under its [MIT license](docs/SPLEETER-LICENSE.txt). The rest has no license yet: you can read it,
 but please ask before you reuse it.
 
 Made by **Anushrut Ghimire**.

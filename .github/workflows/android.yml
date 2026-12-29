@@ -26,6 +26,7 @@ jobs:
           - { name: test, tasks: testDebugUnitTest }
           - { name: lint, tasks: lintDebug }
           - { name: apk, tasks: assembleRelease }
+          - { name: phone-test, tasks: assembleDebug assembleDebugAndroidTest }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +48,15 @@ jobs:
           name: wubz-apk
           path: android/apks/*.apk
 
+      # Tests that need a real Android run in the emulator.
+      - if: matrix.name == 'phone-test'
+        run: mkdir tests && cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk tests/
+      - if: matrix.name == 'phone-test'
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-test
+          path: android/tests/*.apk
+
   emulator:
     needs: apk
     # Runs even if lint or a unit test failed, as long as there is an APK.
@@ -59,6 +69,10 @@ jobs:
         with:
           name: wubz-apk
           path: android/apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: phone-test
+          path: android/tests
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -72,6 +86,7 @@ jobs:
           script: |
             ./update-test.sh apk/app-old.apk apk/app-release.apk
             ./smoke-test.sh apk/app-release.apk
+            ./phone-test.sh tests
       - if: always()
         uses: actions/upload-artifact@v4
         with:

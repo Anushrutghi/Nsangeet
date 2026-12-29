@@ -114,9 +114,48 @@ class SongCache private constructor(private val context: Context) {
             .setCacheKeyFactory { SongSource.key(it.uri.lastPathSegment.orEmpty(), quality) }
             .setUpstreamDataSourceFactory { SongDataSource(source, quality) }
             .setCacheReadDataSourceFactory(FileDataSource.Factory())
-            .setCacheWriteDataSinkFactory(CacheDataSink.Factory().setCache(cache))
+            // In small parts, so that what is loaded can be read before the whole song is there.
+            .setCacheWriteDataSinkFactory(CacheDataSink.Factory().setCache(cache).setFragmentSize(PART))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .createDataSource()
+    }
+
+    /** For reading a song that the player is loading as well: it waits for the player's bytes instead of loading them twice. */
+    val behindPlayer = DataSource.Factory { BehindPlayer(cache, fitting, factory.createDataSource()) }
+
+    private class BehindPlayer(private val cache: SimpleCache, private val quality: Quality, private val source: DataSource) : DataSource by source {
+        private var key = ""
+        private var at = 0L
+        private var end = 0L
+        private var there = 0L
+
+        override fun open(dataSpec: DataSpec): Long {
+            key = SongSource.key(dataSpec.uri.lastPathSegment.orEmpty(), quality)
+            at = dataSpec.position
+            there = at
+            await()
+            return source.open(dataSpec).also { end = if (it == C.LENGTH_UNSET.toLong()) Long.MAX_VALUE else at + it }
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (at >= there && at < end) await()
+            val n = source.read(buffer, offset, if (there > at) minOf(length.toLong(), there - at).toInt() else length)
+            if (n > 0) at += n
+            return n
+        }
+
+        /** Waits a while for the next bytes. If they don't come, this loads them itself. */
+        private fun await() {
+            for (i in 0 until 80) {
+                val ready = cache.getCachedLength(key, at, Long.MAX_VALUE - at)
+                if (ready > 0) {
+                    there = at + ready
+                    return
+                }
+                Thread.sleep(100)
+            }
+            there = at + PART
+        }
     }
 
     private class SavedPins(context: Context) : Pins {
@@ -129,6 +168,8 @@ class SongCache private constructor(private val context: Context) {
     }
 
     companion object {
+        private const val PART = 512 * 1024L
+
         @Volatile
         private var instance: SongCache? = null
 

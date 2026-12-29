@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Timeline
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessorChain
 import androidx.media3.common.audio.BaseAudioProcessor
@@ -24,6 +25,8 @@ import java.nio.ByteOrder
 class FxProcessor(
     private val watched: () -> Boolean = { false },
     private val onMono: (Boolean) -> Unit = {},
+    /** What is known about the voice in a song, by the last part of its address. */
+    private val voices: (String) -> VoiceMap? = { null },
     private val levels: ((FloatArray) -> Unit)?,
 ) : BaseAudioProcessor() {
     @Volatile
@@ -33,6 +36,9 @@ class FxProcessor(
     private var meter: Levels? = null
     private var rate = 0
     private var ended = false
+    /** The song that is on, and which of its sounds comes next. */
+    private var song: String? = null
+    private var place = 0L
     private var raw = ShortArray(0)
     private var pcm = ShortArray(0)
 
@@ -43,7 +49,19 @@ class FxProcessor(
 
     override fun onQueueEndOfStream() { ended = true }
 
+    /** The player says which song comes, and from where. Remix plays only a part of a song, and counts from its start. */
+    private fun find(stream: AudioProcessor.StreamMetadata) {
+        song = null
+        val uid = stream.periodUid ?: return
+        if (stream.positionOffsetUs == C.TIME_UNSET || stream.timeline.getIndexOfPeriod(uid) == C.INDEX_UNSET) return
+        val period = stream.timeline.getPeriodByUid(uid, Timeline.Period())
+        val at = stream.positionOffsetUs - period.positionInWindowUs
+        place = Math.round(at / 1e6 * inputAudioFormat.sampleRate)
+        song = stream.timeline.getWindow(period.windowIndex, Timeline.Window()).mediaItem.localConfiguration?.uri?.lastPathSegment
+    }
+
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+        find(streamMetadata)
         val now = inputAudioFormat.sampleRate
         // After an end the sound goes on, as when the speed changes: a new start there would be heard as a gap.
         // Without one the user went elsewhere in the song, and old echoes don't belong there.
@@ -66,8 +84,10 @@ class FxProcessor(
         toStereo(raw, channels, frames, pcm)
         shaper?.let {
             it.set(fx)
+            it.at(if (fx.voice > 0) song?.let(voices) else null, place)
             it.run(pcm, frames * 2)
         }
+        place += frames
         if (watched()) meter?.read(pcm, frames * 2)
         val out = replaceOutputBuffer(frames * 4)
         out.asShortBuffer().put(pcm, 0, frames * 2)
