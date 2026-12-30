@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LEAD, lineAt, shiftFor, untilNext } from "../app/lib/timing.ts";
+import { LEAD, lineAt, shiftFor, stoppedAway, untilNext } from "../app/lib/timing.ts";
 
 const lines = [1, 4, 4.5, 170].map((time) => ({ time, text: `line at ${time}` }));
 
@@ -39,4 +39,11 @@ test("exact timing only counts for the video it was checked with", () => {
   assert.equal(shiftFor(song, lines, 200, 220), 20);
   assert.equal(shiftFor({ sync: "approx", duration: 200 }, lines, 180, 200), 20);
   assert.equal(shiftFor({ sync: "approx", duration: 200 }, lines, 199, 200), 0);
+});
+
+test("notices a song that stopped behind a locked screen", () => {
+  assert.equal(stoppedAway(60, 1), true);
+  assert.equal(stoppedAway(60, 59), false);
+  assert.equal(stoppedAway(60, 30, 0.5), false);
+  assert.equal(stoppedAway(3, 0), false);
 });

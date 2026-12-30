@@ -55,3 +55,9 @@ export function shiftFor(track: Timed, lines: Line[], record: number | null, pla
   const gap = video - end;
   return gap >= 30 ? Math.max(0, Math.min(180, gap - 5)) : 0;
 }
+
+/**
+ * Did the phone stop the song while the page was out of sight? `moved` is how far the song got in the
+ * `away` seconds. Short trips don't count, and a little buffering is no stop.
+ */
+export const stoppedAway = (away: number, moved: number, rate = 1) => away >= 5 && moved < (away * rate) / 2;

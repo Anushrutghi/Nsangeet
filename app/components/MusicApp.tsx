@@ -12,6 +12,7 @@ import { fromYouTube } from "../lib/outside";
 import { landed, morph, watchPresses } from "../lib/morph";
 import { go, usePath } from "../lib/nav";
 import { radio } from "../lib/similar";
+import { stoppedAway } from "../lib/timing";
 import { applyLook, pushRecent, setSettings, toggleLike, userStore } from "../lib/userdata";
 import { DeckSeek, Transport, Volume } from "./controls";
 import { ClockIcon, DiscoverIcon, HeartIcon, HomeIcon, ImportIcon, LibraryNavIcon, QueueIcon, RemixIcon, SearchNavIcon, SettingsIcon, VideoIcon } from "./icons";
@@ -252,6 +253,39 @@ export default function MusicApp({ path: first }: { path: string }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [engine, visit, showSheet, settings.shortcuts]);
+
+  // iPhones stop YouTube's player behind a locked screen. Say so once, with what does go on.
+  useEffect(() => {
+    if (!/iPhone|iPad|iPod/.test(navigator.userAgent)) return;
+    let left: { at: number; id: string; time: number } | null = null;
+    let timer = 0;
+    const look = () => {
+      window.clearTimeout(timer);
+      const d = engine.live();
+      const on = engine.getSnapshot().decks[d].track;
+      if (document.visibilityState === "hidden") {
+        left = on && !isFile(on) && engine.wantsPlay() ? { at: Date.now(), id: on.id, time: engine.now(d) } : null;
+        return;
+      }
+      const was = left;
+      left = null;
+      // Another song, or paused by the listener: nothing to explain.
+      if (!was || on?.id !== was.id || !engine.wantsPlay()) return;
+      const away = (Date.now() - was.at) / 1000;
+      // YouTube's player needs a moment to say where it is.
+      timer = window.setTimeout(() => {
+        const { track: still, rate } = engine.getSnapshot().decks[d];
+        if (still?.id !== was.id || !stoppedAway(away, engine.now(d) - was.time, rate)) return;
+        document.removeEventListener("visibilitychange", look);
+        toast("iPhone paused this YouTube song. Your own music files keep playing.", { label: "My files", run: () => visit("/files") });
+      }, 1200);
+    };
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [engine, visit]);
 
   // ----- Media Session -----
   useEffect(() => {
