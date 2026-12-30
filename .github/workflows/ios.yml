@@ -1,0 +1,28 @@
+name: iPhone
+
+on:
+  push:
+    branches: ["ios-app"]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # Unsigned: this only shows that it builds. Xcode signs it for a phone.
+      - run: >
+          xcodebuild build -project ios/WUBZ.xcodeproj -scheme WUBZ
+          -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/build"
+          CODE_SIGNING_ALLOWED=NO
+      - name: Background sound is switched on
+        run: plutil -p "$RUNNER_TEMP/build/Build/Products/Debug-iphoneos/WUBZ.app/Info.plist" | tee /dev/stderr | grep -A2 UIBackgroundModes | grep -q audio
