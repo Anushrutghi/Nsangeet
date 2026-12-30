@@ -31,8 +31,8 @@ const PROBLEM: Record<Problem, string> = {
   unreachable: "Can’t reach YouTube right now.",
 };
 
-/** YouTube's answer for these words or this link, asked for once typing stops. */
-function useYouTube(q: string, link: string | null, off: boolean, attempt: number) {
+/** YouTube's answer for these words or this link, asked for once typing stops, or at once when `sure`. */
+function useYouTube(q: string, link: string | null, off: boolean, attempt: number, sure: boolean) {
   const [got, setGot] = useState<{ q: string; attempt: number } & Found>({ q: "", attempt: 0, tracks: [] });
   useEffect(() => {
     if (off || (!link && q.length < 3)) return;
@@ -44,13 +44,13 @@ function useYouTube(q: string, link: string | null, off: boolean, attempt: numbe
           if (!stop.signal.aborted) setGot({ q, attempt, ...found });
         } catch {}
       },
-      link ? 0 : 600,
+      link || sure ? 0 : 350,
     );
     return () => {
       stop.abort();
       window.clearTimeout(timer);
     };
-  }, [q, link, off, attempt]);
+  }, [q, link, off, attempt, sure]);
   return got.q === q && got.attempt === attempt ? got : null;
 }
 
@@ -63,12 +63,12 @@ const SHOW: [Show, string][] = [
   ["youtube", "YouTube"],
 ];
 
-function Results({ q, show, playlists }: { q: string; show: Show; playlists: Playlist[] }) {
+function Results({ q, sure, show, playlists }: { q: string; sure: boolean; show: Show; playlists: Playlist[] }) {
   const a = useActions();
   const link = youtubeId(q);
   const spotify = spotifyLink(q);
   const [attempt, setAttempt] = useState(0);
-  const yt = useYouTube(q, link, !!spotify, attempt);
+  const yt = useYouTube(q, link, !!spotify, attempt, sure);
   if (spotify) return <SpotifyPaste url={spotify.url} />;
   const want = (s: Show) => show === "all" || show === s;
   const words = plain(q).split(/\s+/).filter(Boolean);
@@ -147,6 +147,8 @@ function Results({ q, show, playlists }: { q: string; show: Show; playlists: Pla
 function SearchScreen({ searches, playlists, youtube }: { searches: string[]; playlists: Playlist[]; youtube: boolean }) {
   const [q, setQ] = useState("");
   const dq = useDeferredValue(q.trim());
+  /** The words that Search was pressed for. */
+  const [sent, setSent] = useState("");
   const [show, setShow] = useState<Show>(youtube ? "youtube" : "all");
   return (
     <div
@@ -162,7 +164,11 @@ function SearchScreen({ searches, playlists, youtube }: { searches: string[]; pl
           placeholder="Songs, artists, playlists or a link"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && dq && !spotifyLink(dq) && addSearch(dq)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            setSent(q.trim());
+            if (dq && !spotifyLink(dq)) addSearch(dq);
+          }}
           autoComplete="off"
           enterKeyHint="search"
         />
@@ -180,7 +186,7 @@ function SearchScreen({ searches, playlists, youtube }: { searches: string[]; pl
         ))}
       </div>
       {dq ? (
-        <Results q={dq} show={show} playlists={playlists} />
+        <Results q={dq} sure={sent === dq} show={show} playlists={playlists} />
       ) : (
         <>
           {searches.length > 0 && (
