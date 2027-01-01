@@ -18,6 +18,7 @@ import { DeckSeek, Transport, Volume } from "./controls";
 import { ClockIcon, DiscoverIcon, HeartIcon, HomeIcon, ImportIcon, LibraryNavIcon, QueueIcon, RemixIcon, SearchNavIcon, SettingsIcon, VideoIcon } from "./icons";
 import Logo from "./Logo";
 import Opening from "./Opening";
+import NewYearWelcome from "./NewYearWelcome";
 import QueueView from "./QueueView";
 import { ArtistScreen, Discover, HistoryScreen, Home, LibraryScreen, LikedScreen, PlaylistScreen } from "./screens";
 import { ActionsCtx, Art, LikesCtx, NowCtx, Toasts, toast, type Actions } from "./ui";
@@ -444,6 +445,7 @@ export default function MusicApp({ path: first }: { path: string }) {
             />
 
             <Opening />
+            <NewYearWelcome />
             <Toasts />
 
             {s.failed && (
