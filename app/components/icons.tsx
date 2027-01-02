@@ -41,6 +41,7 @@ export const SettingsIcon = ({ size = 24 }: P) =>
 export const DiscoverIcon = ({ size = 24 }: P) => svg(size, "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16m-5.5-2.5 7.51-3.49L17.5 6.5 9.99 9.99zm5.5-6.6a1.1 1.1 0 1 1 0 2.2 1.1 1.1 0 0 1 0-2.2");
 export const VolumeIcon = ({ size = 20 }: P) => svg(size, "M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.5 4.5 0 0 0 16.5 12");
 export const MoonIcon = ({ size = 20 }: P) => svg(size, "M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36A5.4 5.4 0 1 1 13.36 3.1 9 9 0 0 0 12 3");
+export const BlackScreenIcon = ({ size = 20 }: P) => svg(size, "M7 1h10a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2m3.5 18.5v1h3v-1z");
 export const VideoIcon = ({ size = 20 }: P) => svg(size, "M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11z");
 export const GripIcon = ({ size = 20 }: P) => svg(size, "M4 15h16v-2H4zm0-4h16V9H4z");
 export const TrashIcon = ({ size = 20 }: P) => svg(size, "M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z");
