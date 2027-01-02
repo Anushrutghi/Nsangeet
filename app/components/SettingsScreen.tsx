@@ -375,6 +375,7 @@ export default function SettingsScreen({ user }: { user: UserData }) {
             Source code
           </a>
         </Row>
+        <Row title="© 2027 WUBZ. All rights reserved." note="Applies to original website content. Music, lyrics and artwork belong to their respective owners." />
         <Row title="Your data" note="WUBZ has no accounts and no tracking of its own. YouTube’s player follows Google’s privacy policy.">
           <a className="chip" href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">
             Google’s policy
