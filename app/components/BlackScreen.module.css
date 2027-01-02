@@ -1,0 +1,37 @@
+.black {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 24px;
+  border: 0;
+  background: #000;
+  color: #8a8a8a;
+  cursor: none;
+  overscroll-behavior: contain;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.black[open] {
+  display: grid;
+  place-content: center;
+  text-align: center;
+}
+.black::backdrop {
+  background: #000;
+}
+.hint {
+  opacity: 0;
+  transition: opacity 0.6s;
+}
+.hint[data-on="true"] {
+  opacity: 1;
+}
+.hint p {
+  margin: 6px 0;
+}

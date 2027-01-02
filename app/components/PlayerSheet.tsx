@@ -1,12 +1,13 @@
 "use client";
 
-import { memo, useContext, useRef, useState } from "react";
+import { memo, useCallback, useContext, useRef, useState } from "react";
 import { formatTime, hasArtist, thumb, type Track } from "../lib/catalog";
 import { getEngine, useEngine, type DeckState, type Repeat, type Side } from "../lib/engine";
 import { isFile } from "../lib/files";
 import { inPhoneApp } from "../lib/phone";
 import { setSettings, setSound, type Playlist, type Settings, type Sound } from "../lib/userdata";
 import {
+  BlackScreenIcon,
   ChevronDownIcon,
   HeartIcon,
   MoonIcon,
@@ -17,6 +18,7 @@ import {
   VideoIcon,
 } from "./icons";
 import Ambient from "./Ambient";
+import BlackScreen from "./BlackScreen";
 import { DeckSeek, Transport, Volume } from "./controls";
 import Lyrics from "./Lyrics";
 import QueueView from "./QueueView";
@@ -217,6 +219,8 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
   // Phones show one thing at a time; wide screens always show lyrics or the list beside the cover.
   const [pane, setPane] = useState<Pane>("none");
   const [box, setBox] = useState<"add" | "tune" | "switch" | null>(null);
+  const [black, setBlack] = useState(false);
+  const lighten = useCallback(() => setBlack(false), []);
   const likes = useContext(LikesCtx);
   const a = useActions();
   const { sheet, hold } = useSwipe(onClose);
@@ -274,6 +278,11 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
               <RadioIcon />
             </button>
             <SleepButton onClick={() => setBox("tune")} />
+            {!inPhoneApp() && (
+              <button type="button" className="icon-btn" aria-label="Black screen, the song goes on" onClick={() => setBlack(true)}>
+                <BlackScreenIcon />
+              </button>
+            )}
             <button type="button" className="icon-btn" aria-label="Share" disabled={isFile(track)} onClick={() => void share(track.title, `https://youtu.be/${track.videoIds[0]}`)}>
               <ShareIcon />
             </button>
@@ -311,6 +320,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
           </button>
         ))}
       </nav>
+      {black && <BlackScreen title={track.title} onClose={lighten} />}
       {box === "add" && <AddToPlaylist tracks={[track]} onClose={close} />}
       {box === "switch" && <Switcher playlists={playlists} onClose={close} />}
       {box === "tune" && (
