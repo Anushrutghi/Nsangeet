@@ -357,6 +357,7 @@ final class Player {
     /// A song stopped in the middle. Links only work for some hours, so a new one is tried first.
     private func broke(_ item: AVPlayerItem?, _ error: Error?) {
         guard let item, item === player.currentItem, let song else { return }
+        YouTubeAudio.forget(song)
         if refetched { return failed(error ?? NoAudio()) }
         let at = time
         refetched = true

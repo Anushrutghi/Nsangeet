@@ -12,9 +12,27 @@ struct NoAudio: LocalizedError {
     var errorDescription: String? { "YouTube gave no sound for this song." }
 }
 
+@MainActor
 enum YouTubeAudio {
-    /// Tries each upload of the song in turn. Everything is asked from this phone: no other server is used.
+    /// Links that still work, so a song that was played before starts at once.
+    private static var known: [String: (link: AudioLink, until: Date)] = [:]
+
+    /// The link did not play: ask for a new one next time.
+    static func forget(_ song: Song) { known[song.id] = nil }
+
     static func link(for song: Song) async throws -> AudioLink {
+        if let had = known[song.id], had.until > Date() { return had.link }
+        let link = try await fetch(song)
+        // YouTube writes into its links when they end. A song must still fit in before that.
+        if let until = number("expire", in: link.url) {
+            known = known.filter { $0.value.until > Date() }
+            known[song.id] = (link, Date(timeIntervalSince1970: until - link.duration - 600))
+        }
+        return link
+    }
+
+    /// Tries each upload of the song in turn. Everything is asked from this phone: no other server is used.
+    private static func fetch(_ song: Song) async throws -> AudioLink {
         var failure: Error = NoAudio()
         for id in song.videoIds {
             do {
@@ -34,8 +52,10 @@ enum YouTubeAudio {
     }
 
     /// YouTube writes the length into its links.
-    static func length(in url: URL) -> Double? {
-        let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "dur" }?.value
+    static func length(in url: URL) -> Double? { number("dur", in: url) }
+
+    private static func number(_ name: String, in url: URL) -> Double? {
+        let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == name }?.value
         return value.flatMap(Double.init).flatMap { $0 > 0 ? $0 : nil }
     }
 }
