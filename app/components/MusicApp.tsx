@@ -11,6 +11,7 @@ import { fetchLyrics } from "../lib/lyrics";
 import { fromYouTube } from "../lib/outside";
 import { landed, morph, watchPresses } from "../lib/morph";
 import { go, usePath } from "../lib/nav";
+import { inPhoneApp } from "../lib/phone";
 import { radio } from "../lib/similar";
 import { stoppedAway } from "../lib/timing";
 import { applyLook, pushRecent, setSettings, toggleLike, userStore } from "../lib/userdata";
@@ -154,7 +155,7 @@ export default function MusicApp({ path: first }: { path: string }) {
   }, [engine, trackId]);
   const anyPlaying = s.decks[0].playing || s.decks[1].playing;
   const likes = useMemo(() => new Set(user.likes), [user.likes]);
-  const showVideo = !isFile(track) && (video || (!!track && fromYouTube(track)));
+  const showVideo = !isFile(track) && !inPhoneApp() && (video || (!!track && fromYouTube(track)));
   useVideoSpot(sheet && showVideo, live === 0 ? hostA : hostB);
 
   // Remember what actually got played.
@@ -256,7 +257,7 @@ export default function MusicApp({ path: first }: { path: string }) {
 
   // iPhones stop YouTube's player behind a locked screen. Say so once, with what does go on.
   useEffect(() => {
-    if (!/iPhone|iPad|iPod/.test(navigator.userAgent)) return;
+    if (inPhoneApp() || !/iPhone|iPad|iPod/.test(navigator.userAgent)) return;
     let left: { at: number; id: string; time: number } | null = null;
     let timer = 0;
     const look = () => {
@@ -286,6 +287,11 @@ export default function MusicApp({ path: first }: { path: string }) {
       document.removeEventListener("visibilitychange", look);
     };
   }, [engine, visit]);
+
+  // The iPhone app says when it could not play.
+  useEffect(() => {
+    if (s.problem) toast(s.problem);
+  }, [s.problem]);
 
   // ----- Media Session -----
   useEffect(() => {

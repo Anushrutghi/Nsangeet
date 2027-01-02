@@ -3,9 +3,11 @@ import { useSyncExternalStore } from "react";
 // plus queue and resume. Lives outside React so playback logic never depends
 // on render timing; components subscribe via useSyncExternalStore.
 
+import { ahead } from "./ahead";
 import { CATALOG, HITS, TRACK_BY_ID, type Track } from "./catalog";
 import { canFade, FilePlayer, getFiles, isFile } from "./files";
 import { remixSegment } from "./lyrics";
+import { inPhoneApp, PhonePlayer, type Hello, type Report } from "./phone";
 import { followed } from "./reorder";
 import { radio } from "./similar";
 import { fx, unlockAudio } from "./sfx";
@@ -52,6 +54,8 @@ export type EngineState = {
   /** The minutes that were chosen for it. */
   sleepFor: number | null;
   remix: RemixState;
+  /** Why the iPhone app could not play. */
+  problem: string | null;
 };
 
 export type RemixState = {
@@ -116,12 +120,15 @@ export class DJEngine {
     sleepAt: null,
     sleepFor: null,
     remix: { on: false, segLen: 45, fx: true, ends: [null, null], flash: 0, count: 0, source: "" },
+    problem: null,
   };
   private listeners = new Set<() => void>();
   /** What each deck plays with now: YouTube's player, or our own for music files. */
   private players: (YTPlayer | null)[] = [null, null];
   private youtube: (YTPlayer | null)[] = [null, null];
   private files: (FilePlayer | null)[] = [null, null];
+  /** In the iPhone app: plays YouTube's songs, for whichever deck is on. */
+  private phone: PhonePlayer | null = null;
   private fades = true;
   private preload = [false, false];
   private intent = [false, false]; // should this deck be playing?
@@ -164,7 +171,10 @@ export class DJEngine {
   }
   private set(patch: Partial<EngineState>) {
     this.state = { ...this.state, ...patch };
-    if (!this.sameButClock(this.slow, this.state)) this.slow = this.state;
+    if (!this.sameButClock(this.slow, this.state)) {
+      this.slow = this.state;
+      this.planSoon();
+    }
     this.listeners.forEach((l) => l());
   }
   private patchDeck(d: Side, patch: Partial<DeckState>) {
@@ -206,7 +216,14 @@ export class DJEngine {
     this.fades = canFade();
     this.files = ([0, 1] as Side[]).map((d) => new FilePlayer((s) => this.onState(d, s), () => this.onError(d)));
     userStore.get(); // makes saved songs from outside the catalog known
-    this.restore();
+    if (inPhoneApp()) {
+      this.phone = new PhonePlayer((r) => this.onPhone(r));
+      this.set({ ready: true });
+      void this.phone.hello().then((on) => {
+        this.restore(!on);
+        if (on) this.pickUp(on);
+      });
+    } else this.restore();
     this.connect(hosts, 0);
     this.ticker = window.setInterval(() => this.tick(), 250);
     this.saveTicker = window.setInterval(() => this.save(), 4000);
@@ -231,7 +248,7 @@ export class DJEngine {
         });
       },
       () => {
-        if (attempt >= 1) this.set({ failed: true });
+        if (attempt >= 1 && !this.phone) this.set({ failed: true });
         window.setTimeout(() => this.connect(hosts, attempt + 1), Math.min(30000, 3000 * (attempt + 1)));
       }
     );
@@ -245,6 +262,7 @@ export class DJEngine {
     // Back in the foreground: restart anything the OS paused behind our back.
     this.resumeTries = [0, 0];
     for (const d of [0, 1] as Side[]) {
+      if (this.onPhoneDeck(d)) continue; // the app knows best
       if (this.intent[d] && !this.preload[d] && !this.state.decks[d].playing) this.resume(d);
     }
   };
@@ -281,7 +299,8 @@ export class DJEngine {
   private armKeepAlive() {
     try {
       // A music file keeps the page going by itself, and must be what the lock screen controls.
-      if (isFile(this.state.decks[this.live()].track)) return this.keepAlive?.pause();
+      // So does the iPhone app.
+      if (isFile(this.state.decks[this.live()].track) || this.onPhoneDeck(this.live())) return this.keepAlive?.pause();
       if (!this.keepAlive) {
         const a = new Audio(this.silentWav());
         a.loop = true;
@@ -337,18 +356,135 @@ export class DJEngine {
         onReady: (e) => {
           this.youtube[d] = e.target;
           if (this.youtube[0] && this.youtube[1]) this.set({ ready: true });
-          if (isFile(this.state.decks[d].track)) return;
+          if (this.standsBy(d)) return;
           this.players[d] = e.target;
           const p = this.pending[d];
           this.pending[d] = null;
           if (p) this.startVideo(d, p.track.videoIds[0], p.play, p.at);
           this.applyVolumes();
         },
-        // While a file plays on this deck, YouTube's player only stands by.
-        onStateChange: (e) => !isFile(this.state.decks[d].track) && this.onState(d, e.data),
-        onError: (e: { data?: number }) => !isFile(this.state.decks[d].track) && this.onError(d, e?.data),
+        // While something else plays on this deck, YouTube's player only stands by.
+        onStateChange: (e) => !this.standsBy(d) && this.onState(d, e.data),
+        onError: (e: { data?: number }) => !this.standsBy(d) && this.onError(d, e?.data),
       },
     });
+  }
+
+  // ---------- the iPhone app ----------
+  /** Does the iPhone app play this deck? */
+  private onPhoneDeck(d: Side) {
+    return !!this.phone && this.players[d] === this.phone;
+  }
+  /** Something other than YouTube's player has this deck. */
+  private standsBy(d: Side) {
+    return isFile(this.state.decks[d].track) || this.onPhoneDeck(d);
+  }
+
+  private plan: Track[] = [];
+  private planTimer = 0;
+  /** The last song that came from the list. */
+  private anchor: string | undefined;
+  private more: { seed: string; list: Track[] } | null = null;
+
+  private planSoon() {
+    if (!this.phone || this.planTimer) return;
+    this.planTimer = window.setTimeout(() => this.sendPlan());
+  }
+
+  /** Tells the app what comes next: it goes on by itself while this page sleeps. */
+  private sendPlan() {
+    window.clearTimeout(this.planTimer);
+    this.planTimer = 0;
+    const d = this.live();
+    const now = this.state.decks[d].track;
+    if (!this.phone || !now || !this.onPhoneDeck(d)) return;
+    const { queue, shuffle, repeat, autoplay, times, loop, sleepAt } = this.state;
+    if (this.context.some((t) => t.id === now.id)) this.anchor = now.id;
+    this.plan = ahead({
+      now,
+      anchor: this.anchor,
+      queue,
+      list: this.context,
+      shuffle,
+      all: repeat === "all",
+      before: this.plan,
+      more: (last) => {
+        if (!autoplay || isFile(last)) return [];
+        // Radio is a little different every time: keep the one that was planned.
+        if (this.more?.seed !== last.id) this.more = { seed: last.id, list: radio(last) };
+        return this.more.list;
+      },
+    });
+    // The page plays files itself.
+    const file = this.plan.findIndex(isFile);
+    this.phone.line({
+      after: now.id,
+      songs: file < 0 ? this.plan : this.plan.slice(0, file),
+      times,
+      one: repeat === "one",
+      loop: loop?.end != null ? { start: loop.start, end: loop.end } : null,
+      sleepAt,
+    });
+  }
+
+  /** The list goes on with the radio that was planned for its end. */
+  private intoRadio(t: Track) {
+    if (this.context.some((x) => x.id === t.id) || !this.more?.list.some((x) => x.id === t.id)) return;
+    const seed = this.context.find((x) => x.id === this.more!.seed);
+    this.context = seed ? [seed, ...this.more.list] : this.more.list;
+  }
+
+  private onPhone(r: Report) {
+    const d = ([0, 1] as Side[]).find((x) => this.onPhoneDeck(x));
+    if (d == null || !r.song) return;
+    const before = this.state.decks[d].track;
+    if (before?.id !== r.song.id) {
+      // The app went on to another song by itself.
+      const t = TRACK_BY_ID.get(r.song.id) ?? r.song;
+      const past = this.history[d];
+      if (past.at(-1)?.id === t.id) {
+        past.pop();
+        this.lastDir = -1;
+      } else {
+        if (before) past.push(before);
+        this.lastDir = 1;
+      }
+      const queued = this.state.queue.some((q) => q.id === t.id);
+      const begun = new Set([t.id, ...r.passed]);
+      this.plan = this.plan.slice(this.plan.findIndex((p) => p.id === t.id) + 1);
+      if (!queued) this.intoRadio(t);
+      this.recent = [t.id, ...this.recent.filter((id) => id !== t.id)].slice(0, 40);
+      this.set({ queue: this.state.queue.filter((q) => !begun.has(q.id)), played: 0, loop: null });
+      this.patchDeck(d, { track: t });
+    }
+    if (r.state === "ended") {
+      this.onState(d, YT_STATE.ENDED);
+      return;
+    }
+    this.spent[d] = false;
+    this.intent[d] = r.wants;
+    this.patchDeck(d, { playing: r.state === "playing", buffering: r.state === "loading" && r.wants, time: this.phone!.getCurrentTime(), duration: r.duration || this.state.decks[d].duration });
+    const problem = r.state === "failed" ? (r.problem ?? "This song could not be played.") : null;
+    if (problem !== this.state.problem) this.set({ problem });
+    if (r.rounds !== this.state.played) this.set({ played: r.rounds });
+    if (r.state === "playing") this.set({ needsGesture: false });
+  }
+
+  /** This page is new, but the app was already playing. */
+  private pickUp(r: Hello) {
+    const d = this.live();
+    const known = (list: Track[]) => list.map((t) => TRACK_BY_ID.get(t.id) ?? t);
+    const queued = new Set(this.state.queue.map((t) => t.id));
+    this.history[d] = known(r.past);
+    this.plan = known(r.line).filter((t) => !queued.has(t.id));
+    // Search results are not kept between visits, but the app still has them.
+    const rest = [...known([r.song!]), ...this.plan];
+    const have = new Set(this.context.map((t) => t.id));
+    if (!rest.every((t) => have.has(t.id))) this.context = rest;
+    this.players[d] = this.phone;
+    this.patchDeck(d, { track: TRACK_BY_ID.get(r.song!.id) ?? r.song });
+    this.onPhone(r);
+    this.planSoon();
   }
 
   // ---------- deck operations ----------
@@ -369,6 +505,16 @@ export class DJEngine {
     const p = this.players[d];
     this.intent[d] = play;
     if (!p) return;
+    const track = this.state.decks[d].track;
+    if (p === this.phone && track) {
+      this.preload[d] = false;
+      this.startAt[d] = 0;
+      if (!play) this.patchDeck(d, { buffering: false });
+      this.phone.load(track, play, at, this.state.decks[d].rate, this.history[d].filter((t) => !isFile(t)).slice(-20));
+      this.applyVolumes();
+      this.planSoon();
+      return;
+    }
     this.preload[d] = !play;
     this.startAt[d] = at;
     try {
@@ -407,13 +553,22 @@ export class DJEngine {
 
   /** Gives the deck the player this song needs, and quiets the other one. */
   private usePlayer(d: Side, track: Track) {
-    const next = isFile(track) ? this.files[d] : this.youtube[d];
+    // Remixes need two players at once, so there the app uses YouTube's too.
+    const phone = !isFile(track) && !this.state.remix.on ? this.phone : null;
+    const next = isFile(track) ? this.files[d] : (phone ?? this.youtube[d]);
     if (next === this.players[d]) return;
     try {
-      if (isFile(track)) this.youtube[d]?.pauseVideo();
+      if (this.onPhoneDeck(d)) this.phone!.stopVideo();
+      else if (isFile(track) || phone) this.youtube[d]?.pauseVideo();
       else this.files[d]?.stopVideo();
     } catch {}
-    if (isFile(track)) this.pending[d] = null;
+    if (isFile(track) || phone) this.pending[d] = null;
+    if (phone) {
+      this.files[d]?.stopVideo();
+      // There is one app player: the other deck gives it up.
+      const other: Side = d === 0 ? 1 : 0;
+      if (this.onPhoneDeck(other)) this.players[other] = this.youtube[other];
+    }
     this.players[d] = next;
     try {
       next?.setPlaybackRate(this.state.decks[d].rate);
@@ -484,6 +639,8 @@ export class DJEngine {
   }
   setContext(list: Track[]) {
     this.context = list.length ? list : CATALOG;
+    this.plan = [];
+    this.planSoon();
   }
 
   setRepeat(r: Repeat) {
@@ -602,6 +759,8 @@ export class DJEngine {
     if (!this.state.remix.on) return;
     this.cancelDrop();
     this.patchRemix({ on: false, ends: [null, null] });
+    // Prepared for the remix, and the app goes on from here.
+    if (this.phone) this.spent[this.live() === 0 ? 1 : 0] = true;
   }
 
   private cancelDrop() {
@@ -710,6 +869,15 @@ export class DJEngine {
     // Like tapping a song: switch instantly on the playing deck (a blend to
     // the idle deck lagged, and on phones could fail to start at all).
     const live = this.live();
+    if (this.onPhoneDeck(live)) {
+      this.sendPlan();
+      const t = this.plan[0];
+      if (!t) return this.halt();
+      // The app may have it ready already.
+      if (!isFile(t)) return this.phone!.next();
+      this.dequeue(t.id);
+      return this.playNow(t);
+    }
     const other: Side = live === 0 ? 1 : 0;
     const o = this.state.decks[other];
     const up = this.state.queue[0];
@@ -731,6 +899,10 @@ export class DJEngine {
   upcoming(n = 12): Track[] {
     const { decks, queue, shuffle } = this.state;
     const live = this.live();
+    if (this.onPhoneDeck(live) && this.plan.length) {
+      const waiting = new Set(queue.map((t) => t.id));
+      return [...queue, ...this.plan.filter((t) => !waiting.has(t.id))].filter((t, i, all) => t.id !== decks[live].track?.id && all.findIndex((x) => x.id === t.id) === i).slice(0, n);
+    }
     const other: Side = live === 0 ? 1 : 0;
     const out: Track[] = [];
     const seen = new Set<string>();
@@ -1071,6 +1243,7 @@ export class DJEngine {
     const live = this.live();
     const L = this.state.decks[live];
 
+    if (this.onPhoneDeck(live)) return; // the app ends and repeats songs itself
     if (this.mix || !L.playing || L.duration <= 0) return;
     if (this.state.remix.on) {
       this.remixTick(live, L);
@@ -1125,7 +1298,7 @@ export class DJEngine {
     } catch {}
   };
 
-  private restore() {
+  private restore(load = true) {
     let s: Saved = {};
     try {
       s = JSON.parse(localStorage.getItem(SAVE_KEY) ?? "{}") as Saved;
@@ -1141,13 +1314,15 @@ export class DJEngine {
     }
     const known = (s.context ?? []).map((id) => TRACK_BY_ID.get(id)).filter((t): t is Track => !!t);
     if (fresh && known.length) this.context = known;
+    if (!load) return;
     const a = fresh && s.a ? TRACK_BY_ID.get(s.a.id) : undefined;
     const b = fresh && s.b ? TRACK_BY_ID.get(s.b.id) : undefined;
     const live: Side = fresh && s.live === 1 && b ? 1 : 0;
     if (a || b) {
       // Restore the songs paused: opening the page never starts sound on its own.
-      if (a) this.load(0, a, { at: s.a!.t });
-      if (b) this.load(1, b, { at: s.b!.t });
+      // The app has one player, so there only the song that was on.
+      if (a && !(this.phone && live === 1)) this.load(0, a, { at: s.a!.t });
+      if (b && !(this.phone && live === 0 && a)) this.load(1, b, { at: s.b!.t });
       if (live === 1 && !a) this.setXf(1);
     } else {
       // First visit: open with one of the biggest hits.
