@@ -6,5 +6,12 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Only to test WUBZ with a copy of the website on your own Wi-Fi.</string>
 </dict>
 </plist>

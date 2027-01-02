@@ -1,6 +1,6 @@
-# WUBZ for iPhone (test app)
+# WUBZ for iPhone
 
-Plays 30 songs from YouTube, also with the phone locked. It is here to prove that this works; search, playlists and lyrics come later.
+The whole WUBZ website as an app. YouTube's songs are played by the app itself, so they go on with the phone locked.
 
 ## Put it on your iPhone
 
@@ -17,7 +17,16 @@ With a free Apple ID the app stops opening after 7 days. Press Run again to rene
 
 ## Test it
 
-Start a song and lock the phone. It should go on, move to the next song by itself, and answer to the buttons on the lock screen.
+Search for a song, start it and lock the phone. It should go on, move to the next song by itself, and answer to the buttons on the lock screen.
+
+## How it works
+
+`Web.swift` shows the website. The website sees that it is in the app (`app/lib/phone.ts`) and asks `Player.swift` to play instead of
+YouTube's player. It also sends the next 50 songs (`app/lib/ahead.ts`), because iOS lets the page sleep while the phone is locked.
+The app needs a website that has these files.
+
+YouTube makes a new link wait some seconds, so the first song starts slowly. The next one is fetched while a song plays.
+Videos are not shown, and remixes stop when the phone is locked: they still use YouTube's player.
 
 ## Good to know
 

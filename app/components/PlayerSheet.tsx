@@ -4,6 +4,7 @@ import { memo, useContext, useRef, useState } from "react";
 import { formatTime, hasArtist, thumb, type Track } from "../lib/catalog";
 import { getEngine, useEngine, type DeckState, type Repeat, type Side } from "../lib/engine";
 import { isFile } from "../lib/files";
+import { inPhoneApp } from "../lib/phone";
 import { setSettings, setSound, type Playlist, type Settings, type Sound } from "../lib/userdata";
 import {
   ChevronDownIcon,
@@ -235,7 +236,7 @@ function PlayerSheet({ open, deck, side, from, shuffle, repeat, settings, sound,
         <button type="button" className="chip" onClick={() => setBox("switch")}>
           <QueueIcon size={18} /> {from}
         </button>
-        <button type="button" className={`icon-btn ${video ? "on" : ""}`} aria-label="Show video" aria-pressed={video} disabled={isFile(deck.track)} onClick={() => onVideo(!video)}>
+        <button type="button" className={`icon-btn ${video ? "on" : ""}`} aria-label="Show video" aria-pressed={video} disabled={isFile(deck.track) || inPhoneApp()} onClick={() => onVideo(!video)}>
           <VideoIcon size={24} />
         </button>
       </header>
